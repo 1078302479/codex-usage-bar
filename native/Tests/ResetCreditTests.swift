@@ -418,6 +418,7 @@ private actor CardFixtureClient: QuotaClient {
     }
 
     @MainActor static func stateIntegration() async {
+        defer { AppLocalization.apply(timeZone: .beijing, language: .zhHans) }
         let center = TestReminderCenter()
         let suite = "usagebar-reset-integration-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
