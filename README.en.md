@@ -111,63 +111,35 @@ Background resources: settings windows are released on close, and the quota pane
 
 ## Screenshots
 
-The v0.1.20 Tide popup in light and dark appearance, using sample data.
+All screenshots below show **v0.2.0** rendered natively using sanitized sample data.
 
-<img src="docs/images/screenshots/tide-light.png" width="300" alt="Tide popup in light appearance"> <img src="docs/images/screenshots/tide-dark.png" width="300" alt="Tide popup in dark appearance">
+### Tide Popup (Light & Dark)
 
-Values reflect the capture time, account emails are masked, and the application UI is Chinese. The full menu bar screenshot was added on **2026-11-11**. The remaining **v0.1.6** screenshots were captured on **2026-10-30**, with some cropped.
+Inspect Wave (5h) and Tide (7d) fluid quota cards, Tide Forecast v2 time-weighted depletion curve with 7-day trend, reset credits, official Token activity, and the 26-week heatmap with sanitized PNG share card export in one popup. Switch Mini / Standard / Full density and skins right from the header.
 
-### Menu bar and full panel
+<img src="docs/images/screenshots/tide-light.png" width="320" alt="v0.2.0 Tide popup in light mode"> <img src="docs/images/screenshots/tide-dark.png" width="320" alt="v0.2.0 Tide popup in dark mode">
 
-The two-row menu bar shows weekly and 5-hour remaining quotas with reset times and custom percentage colors. The expanded panel includes both accounts, the alternate-account switching action, reset credits, Token activity and a 26-week usage heatmap.
+### 4-Skin Theme Engine & Custom Liquid Colors
 
-<img src="docs/images/screenshots/menubar-full-panel.png" width="480" alt="Two-row menu bar quotas and full dual-account panel with account switching, reset credits, Token activity and usage heatmap">
+Includes **Tide, Liquid Glass, Mono, and Terminal** skins for both light and dark modes, 5 dual-color liquid presets plus custom hex pickers, and automatic heatmap palette pairing.
 
-### Single and dual accounts
+<img src="docs/images/screenshots/tide-glass-light.png" width="320" alt="Liquid Glass skin with Aurora liquid colors"> <img src="docs/images/screenshots/tide-terminal-dark.png" width="320" alt="Terminal skin in dark mode">
 
-Single-account gauges and compact dual-account quota/reset rows. Selecting a row updates menu bar quota and details; the execution account is listed first.
+### Seamless Codex Sidebar Widget
 
-<table>
-  <tr><th>Single-account panel</th><th>Dual-account overview</th></tr>
-  <tr>
-    <td valign="top"><img src="docs/images/screenshots/quota-panel.png" width="360" alt="v0.1.6 single-account quota gauges, reset credits and Token activity"></td>
-    <td valign="top"><img src="docs/images/screenshots/dual-account.png" width="420" alt="v0.1.6 dual-account quota comparison, account switching and activity; emails redacted"></td>
-  </tr>
-</table>
+A borderless desktop widget designed to blend right into the bottom-left Codex sidebar (Seamless / Soft Pill / Hairline styles), with free drag resizing, persistent position and dimensions across restarts, and per-app foreground/running visibility rules.
 
-### One-click execution account switching
+<img src="docs/images/screenshots/floating-widget-seamless.png" width="520" alt="v0.2.0 seamless desktop widget in light and dark Codex sidebar">
 
-Switch to the alternate account with a client restart while retaining the workspace and conversation list. Finish tasks and save work first. Viewing quotas does not switch execution identity.
+### Appearance Workbench & Menu Bar Customization
 
-<img src="docs/images/screenshots/account-switch.png" width="680" alt="Alternate-account switch-and-restart action; email redacted">
-
-### Token activity and reset credits
-
-Official totals, peak daily usage, streaks, longest turn and a 26-week activity heatmap. Hover or click a date for details. The dual-account screenshot also shows reset-credit availability and expiry.
-
-<img src="docs/images/screenshots/token-activity.png" width="620" alt="Current official Token statistics and 26-week activity heatmap, cropped">
-
-### Menu bar customization and online updates
-
-Customize stacked rows, quotas, reset times, labels, separators and percentage colors. Check stable GitHub updates automatically at most once every 24 hours or manually.
+Configure skins, liquid colors, desktop widget visibility rules, module ordering, heatmap palettes, and optional Force Touch haptics & sound effects; choose from Mini Bottles, Dual Rings, Stacked Text, Two-Color Bars, or Signal Light in the menu bar with live light/dark previews.
 
 <table>
-  <tr><th>Menu bar settings</th><th>Updates and quota validation</th></tr>
+  <tr><th>Appearance & Desktop Widget Workbench</th><th>Menu Bar Styles & Live Preview</th></tr>
   <tr>
-    <td valign="top"><img src="docs/images/screenshots/menubar-settings.png" width="460" alt="v0.1.6 menu bar metrics, stacked rows, labels and separator settings"></td>
-    <td valign="top"><img src="docs/images/screenshots/connection.png" width="460" alt="v0.1.6 online software update checks and quota validation settings"></td>
-  </tr>
-</table>
-
-### Account management and appearance
-
-Authorize a second account through the official login page; stopping monitoring retains its login. Light, dark and system appearance are supported. The appearance screenshot is a cropped settings view.
-
-<table>
-  <tr><th>Connection and accounts</th><th>Appearance and version</th></tr>
-  <tr>
-    <td valign="top"><img src="docs/images/screenshots/accounts-settings.png" width="460" alt="Codex path, second-account monitoring and login; emails redacted"></td>
-    <td valign="top"><img src="docs/images/screenshots/appearance.png" width="460" alt="System theme and v0.1.6 version information"></td>
+    <td valign="top"><img src="docs/images/screenshots/settings-appearance.png" width="460" alt="v0.2.0 Appearance workbench with 4 skins, liquid colors, desktop widget, and module ordering"></td>
+    <td valign="top"><img src="docs/images/screenshots/settings-menubar.png" width="460" alt="v0.2.0 Menu bar settings with Mini Bottles, live preview, and color thresholds"></td>
   </tr>
 </table>
 
@@ -176,7 +148,7 @@ Authorize a second account through the official login page; stopping monitoring 
 | Item | Requirement |
 | --- | --- |
 | OS | macOS 14 or later |
-| First release binary | Apple Silicon / arm64 |
+| Binary | Apple Silicon / arm64 |
 | Codex | Installed and signed in with a ChatGPT account; required App Server methods must be supported |
 | Network | Access to official Codex services |
 
@@ -184,10 +156,10 @@ No Intel binary is provided and Intel hardware has not been validated. API-key-o
 
 ## Install
 
-1. Download `CodexUsageBar-0.1.7-mac-arm64.dmg` from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
+1. Download the latest DMG (e.g. `CodexUsageBar-0.2.0-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
 2. Open the DMG and drag **CodexUsageBar** into **Applications**.
 3. Eject the installation disk and launch the app from Applications.
-4. Optionally enable **Settings → Appearance & About → Launch at login**. The current UI is in Chinese.
+4. Optionally enable **Settings → About → Launch at login**; switch between System / English / Simplified Chinese and System / Beijing time zone under **Settings → Appearance**.
 
 Quit older copies before updating, launch CodexUsageBar after installation. The bundle identity is retained to preserve existing preferences.
 

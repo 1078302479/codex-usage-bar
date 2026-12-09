@@ -112,63 +112,35 @@ CodexUsageBar 是一个轻量的原生 macOS 菜单栏工具，使用 Swift、Ap
 
 ## 界面预览
 
-v0.1.20 潮汐弹窗的浅色与深色示例。
+以下为 **v0.2.0** 原生界面截图，均基于脱敏示例数据渲染。
 
-<img src="docs/images/screenshots/tide-light.png" width="300" alt="潮汐弹窗浅色样式"> <img src="docs/images/screenshots/tide-dark.png" width="300" alt="潮汐弹窗深色样式">
+### 潮汐主弹窗（浅色与深色）
 
-下方为历史版本截图，账号邮箱已脱敏。完整菜单栏截图补充于 2026-11-11，其余 **v0.1.6** 截图拍摄于 2026-10-30，部分经过裁切。
+在同一弹窗内查看「浪（5h）/ 潮（7d）」物理液面卡、Tide Forecast v2 加权消耗预测与 7 天趋势、重置卡明细、官方 Token 活动以及 26 周活动热力图与脱敏战报导出。顶栏支持「迷你 / 标准 / 完整」三档密度与皮肤一键切换。
 
-### 菜单栏与完整面板
+<img src="docs/images/screenshots/tide-light.png" width="320" alt="v0.2.0 潮汐主弹窗浅色模式"> <img src="docs/images/screenshots/tide-dark.png" width="320" alt="v0.2.0 潮汐主弹窗深色模式">
 
-顶部菜单栏以双行显示 7 天和 5 小时剩余额度及重置时间，并应用自定义百分比颜色。展开后可同时查看双账号额度、备用账号切换入口、重置卡、Token 活动及近半年用量热力图。
+### 四套皮肤引擎与液面双色
 
-<img src="docs/images/screenshots/menubar-full-panel.png" width="480" alt="菜单栏双行额度与完整双账号面板，包含账号切换、重置卡、Token 活动和用量热力图">
+内置 **潮汐（Tide）/ 玻璃（Liquid Glass）/ 黑白（Mono）/ 终端（Terminal）** 四套深浅色皮肤，以及 5 组液面双色预设与自定义双色取色器，热力图配色随皮肤自动搭配。
 
-### 单账号与双账号
+<img src="docs/images/screenshots/tide-glass-light.png" width="320" alt="Liquid Glass 磨砂玻璃皮肤与极光双色"> <img src="docs/images/screenshots/tide-terminal-dark.png" width="320" alt="Terminal 终端皮肤深色模式">
 
-单账号使用环形额度面板；双账号以紧凑对比行展示两个账号的 5 小时、7 天额度和重置时间。点击账号行同步切换菜单栏与下方详情，当前执行账号置顶。
+### Codex 侧栏无框桌面摆件
 
-<table>
-  <tr><th>单账号额度面板</th><th>双账号总览与账号切换</th></tr>
-  <tr>
-    <td valign="top"><img src="docs/images/screenshots/quota-panel.png" width="360" alt="v0.1.6 单账号环形额度、重置卡与 Token 活动"></td>
-    <td valign="top"><img src="docs/images/screenshots/dual-account.png" width="420" alt="v0.1.6 双账号额度对比、备用账号切换与统计；邮箱已遮盖"></td>
-  </tr>
-</table>
+专为贴合 Codex 左侧栏底部设计的极简无框桌面摆件（支持「无框纯融 / 微灰嵌槽 / 同色细线」三档材质），可自由拖拽宽高并跨重启记忆位置与尺寸，支持按「始终显示 / 指定应用在前台 / 指定应用运行」智能显隐。
 
-### 一键切换执行账号
+<img src="docs/images/screenshots/floating-widget-seamless.png" width="520" alt="v0.2.0 Codex 侧栏无框纯融桌面摆件浅色与深色效果">
 
-点击“切换并重启”可切到备用账号，保留同一工作区和会话列表。请先保存内容、结束任务。查看账号额度与执行换号是分开的操作。
+### 外观工作台与菜单栏定制
 
-<img src="docs/images/screenshots/account-switch.png" width="680" alt="备用账号及单按钮切换并重启操作，邮箱已遮盖">
-
-### Token 活动与重置卡
-
-显示累计 Token、单日峰值、连续活跃天数、最长单轮及近 26 周每日活动。热力图支持悬停或点击查看日期明细。双账号截图中还展示了可用重置卡与到期倒计时。
-
-<img src="docs/images/screenshots/token-activity.png" width="620" alt="最新 Token 统计与近 26 周活动热力图局部">
-
-### 菜单栏定制与在线更新
-
-菜单栏支持双行堆叠、额度与重置时间、标签、分隔符和百分比颜色。软件更新每 24 小时检查 GitHub 正式版本，也可手动检查。
+可视化设置皮肤、液面双色、桌面摆件显隐规则、弹窗模块编排、热力图配色与 Force Touch 触感/轻音效；菜单栏支持「迷你液位瓶 / 双环 / 堆叠文字 / 双色条 / 信号灯」五种样式与自定义颜色阈值。
 
 <table>
-  <tr><th>菜单栏显示与排列</th><th>在线更新与额度核验</th></tr>
+  <tr><th>外观与桌面摆件工作台</th><th>菜单栏样式与实时预览</th></tr>
   <tr>
-    <td valign="top"><img src="docs/images/screenshots/menubar-settings.png" width="460" alt="v0.1.6 菜单栏显示内容、堆叠、标签和分隔符设置"></td>
-    <td valign="top"><img src="docs/images/screenshots/connection.png" width="460" alt="v0.1.6 软件在线更新、手动检查与额度核验设置"></td>
-  </tr>
-</table>
-
-### 双账号管理与外观
-
-第二账号通过官方网页登录独立授权；可停止监测并保留登录。外观支持浅色、深色和跟随系统。以下外观截图为设置页局部。
-
-<table>
-  <tr><th>连接与双账号管理</th><th>外观与版本信息</th></tr>
-  <tr>
-    <td valign="top"><img src="docs/images/screenshots/accounts-settings.png" width="460" alt="本机 Codex 路径、第二账号监测与重新登录，邮箱已遮盖"></td>
-    <td valign="top"><img src="docs/images/screenshots/appearance.png" width="460" alt="跟随系统主题与 v0.1.6 版本信息"></td>
+    <td valign="top"><img src="docs/images/screenshots/settings-appearance.png" width="460" alt="v0.2.0 外观工作台：四套皮肤、液面双色、桌面摆件与模块编排"></td>
+    <td valign="top"><img src="docs/images/screenshots/settings-menubar.png" width="460" alt="v0.2.0 菜单栏设置：迷你液位瓶、实时深浅色预览与颜色阈值"></td>
   </tr>
 </table>
 
@@ -177,7 +149,7 @@ v0.1.20 潮汐弹窗的浅色与深色示例。
 | 项目 | 要求 |
 | --- | --- |
 | 系统 | macOS 14 或更高版本 |
-| 首版安装包 | Apple Silicon / arm64 |
+| 安装包 | Apple Silicon / arm64 |
 | Codex | 已安装并完成 ChatGPT 账号登录，版本需支持相关 App Server 接口 |
 | 网络 | 可连接 Codex 官方服务 |
 
@@ -185,10 +157,10 @@ v0.1.20 潮汐弹窗的浅色与深色示例。
 
 ## 安装
 
-1. 在 [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest) 下载 `CodexUsageBar-0.1.7-mac-arm64.dmg`。
+1. 在 [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest) 下载最新安装包（如 `CodexUsageBar-0.2.0-mac-arm64.dmg`）。
 2. 双击 DMG，将 **CodexUsageBar** 拖到右侧 **Applications（应用程序）** 文件夹。
 3. 推出安装磁盘，从“应用程序”打开应用。
-4. 需要自启动时，进入 **设置 → 外观与关于 → 登录时自动启动**。
+4. 需要自启动时，进入 **设置 → 关于 → 登录时自动启动**；可在 **设置 → 外观** 切换「跟随系统 / 简体中文 / English」语言与时区。
 
 更新前先退出旧版，安装新版后请从 CodexUsageBar 启动，避免同时打开旧副本。应用沿用原偏好标识，以保留菜单栏等设置。
 
