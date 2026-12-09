@@ -38,7 +38,7 @@ struct TokenActivityView: View {
                         Spacer()
                         Text("近半年").font(.system(size: 10)).foregroundStyle(PanelPalette.secondary)
                     }
-                    ActivityHeatmap(activity: activity, now: state.now).frame(height: 138)
+                    ActivityHeatmap(activity: activity, now: state.now, tint: state.preferences.effectiveHeatmapTheme.tint).frame(height: 138)
                 } else {
                     Text("暂未返回每日数据").font(.system(size: 11)).foregroundStyle(PanelPalette.secondary)
                 }

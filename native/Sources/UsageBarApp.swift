@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     let popover = NSPopover()
     private(set) var settingsWindow: NSWindow?
     private(set) var panelWindow: NSWindow?
+    private(set) var floatingPanel: NSPanel?
+    private var lastExternalFrontmostBundleID: String?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var menuImageKey: MenuImageKey?
     private var signalTimer: Timer?
@@ -17,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private struct MenuImageKey: Equatable {
         let stacked: Bool
         let picture: TideMenuPicture?
+        let dualPicture: DualTideMenuPicture?
         let lines: [String]
         let showIcon: Bool
         let appearance: AppAppearance
@@ -39,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         popover.behavior = .transient
         popover.delegate = self
         state.onPanelResize = { [weak self] height in self?.resizePopover(requestedHeight: height) }
+        state.onToggleFloatingWidget = { [weak self] in self?.toggleFloatingWidget() }
         state.onDisplayChange = { [weak self] in self?.updatePresentation() }
         updatePresentation()
     }
@@ -46,12 +50,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     func applicationDidFinishLaunching(_ notification: Notification) {
         let notificationCenter = UNUserNotificationCenter.current()
         notificationCenter.delegate = self
-        notificationCenter.setNotificationCategories([
-            UNNotificationCategory(identifier: LowQuotaReminder.forecastCategory, actions: [
-                UNNotificationAction(identifier: LowQuotaReminder.showRecommendation, title: "查看备用账号", options: .foreground),
-                UNNotificationAction(identifier: LowQuotaReminder.later, title: "稍后")
-            ], intentIdentifiers: [])
-        ])
         configurePresentation()
         state.start()
         state.appUpdates.start()
@@ -62,15 +60,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         workspaceObservers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.state.resume(); self?.state.appUpdates.checkIfDue() }
         })
-        for event in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+        for event in [NSWorkspace.didActivateApplicationNotification,
+                      NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             workspaceObservers.append(center.addObserver(forName: event, object: nil, queue: .main) { [weak self] note in
-                guard (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
-                    .bundleURL?.path == DualClientController.desktopPath else { return }
+                let desktopProcessChanged = note.name != NSWorkspace.didActivateApplicationNotification &&
+                    (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
+                    .bundleURL?.path == DualClientController.desktopPath
                 Task { @MainActor in
-                    guard let self, !self.state.paused else { return }
-                    self.state.dualClient.desktopProcessChanged()
+                    guard let self else { return }
+                    self.updateFloatingWidgetVisibility()
+                    if desktopProcessChanged && !self.state.paused {
+                        self.state.dualClient.desktopProcessChanged()
+                    }
                 }
             })
+        }
+        if state.preferences.floatingWidgetPinned == true {
+            openFloatingWidget()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.showPopover() }
     }
@@ -99,20 +105,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         }
     }
 
+    private var notificationLanguageIsEnglish: Bool?
+
+    private func updateNotificationCategories() {
+        let isEnglish = AppLocalization.isEnglish
+        guard notificationLanguageIsEnglish != isEnglish else { return }
+        notificationLanguageIsEnglish = isEnglish
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: LowQuotaReminder.forecastCategory, actions: [
+                UNNotificationAction(identifier: LowQuotaReminder.showRecommendation, title: L10n.t("查看备用账号", en: "View Backup Account"), options: .foreground),
+                UNNotificationAction(identifier: LowQuotaReminder.later, title: L10n.t("稍后", en: "Later"))
+            ], intentIdentifiers: [])
+        ])
+    }
+
     private func updatePresentation() {
+        settingsWindow?.title = L10n.t("CodexUsageBar 设置", en: "CodexUsageBar Settings")
+        if Bundle.main.bundleIdentifier != nil { updateNotificationCategories() }
+        updateWindowAppearance()
+        updateFloatingWidgetVisibility()
         guard let button = statusItem?.button else { return }
         let displayed = state.menuBarAccount
-        let lines = QuotaPresentation.stackedLines(snapshot: displayed.snapshot, preferences: state.preferences, verified: displayed.verified, now: displayed.now)
-        let colors = MenuBarRenderer.stackedColors(snapshot: displayed.snapshot, preferences: state.preferences, verified: displayed.verified, now: displayed.now)
+        let dualPicture = DualTideMenuPicture.make(owner: state, preferences: state.preferences)
+        let lines = dualPicture == nil ? QuotaPresentation.stackedLines(snapshot: displayed.snapshot, preferences: state.preferences, verified: displayed.verified, now: displayed.now) : []
+        let colors = dualPicture == nil ? MenuBarRenderer.stackedColors(snapshot: displayed.snapshot, preferences: state.preferences, verified: displayed.verified, now: displayed.now) : []
         let style = state.preferences.menuStyle
-        let stacked = style == .stack
-        let picture = style == .stack || style == .legacy ? nil : TideMenuPicture.make(account: displayed, preferences: state.preferences)
-        let imageKey = MenuImageKey(stacked: stacked, picture: picture,
+        let stacked = dualPicture == nil && style == .stack
+        let picture = dualPicture == nil && style != .stack && style != .legacy ? TideMenuPicture.make(account: displayed, preferences: state.preferences) : nil
+        let imageKey = MenuImageKey(stacked: stacked, picture: picture, dualPicture: dualPicture,
                                    lines: stacked ? lines : [],
                                    showIcon: state.preferences.showIcon, appearance: state.preferences.appearance,
                                    colors: colors)
-        updateSignalTimer(for: picture)
-        if let picture {
+        updateSignalTimer(for: picture, dual: dualPicture)
+        if let dualPicture {
+            if menuImageKey != imageKey { button.image = dualPicture.image(dimmedSignal: signalDimmed) }
+            button.imagePosition = .imageOnly
+            if !button.title.isEmpty { button.title = "" }
+        } else if let picture {
             if menuImageKey != imageKey { button.image = picture.image(dimmedSignal: signalDimmed) }
             button.imagePosition = .imageOnly
             if !button.title.isEmpty { button.title = "" }
@@ -137,16 +166,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             }
         }
         menuImageKey = imageKey
-        button.toolTip = [state.secondAccount == nil ? "CodexUsageBar" : ("CodexUsageBar · " + state.accountRole(state.dualClient.activeProfileID ?? "primary")), displayed.snapshot?.accountLabel ?? "账号待核验", displayed.updateStatus.title,
-                          displayed.statusDetail, displayed.timestampLabel, displayed.watchDescription].joined(separator: "\n")
-        button.setAccessibilityLabel("CodexUsageBar " + (picture?.imageDescription ?? (stacked ? lines.joined(separator: "，") : displayed.menuTitle)))
+        var tooltipLines = [
+            state.secondAccount == nil ? "CodexUsageBar" : ("CodexUsageBar · " + state.accountRole(state.dualClient.activeProfileID ?? "primary")),
+            displayed.snapshot?.accountLabel ?? L10n.t("账号待核验", en: "Account awaiting verification"),
+            displayed.updateStatus.title,
+            displayed.statusDetail,
+            displayed.timestampLabel,
+            displayed.watchDescription
+        ]
+        if state.preferences.isAntigravityEnabled {
+            let ag = state.antigravity
+            tooltipLines.append("— Antigravity (\(ag.sourceMode.shortTitle)) —")
+            tooltipLines.append((ag.snapshot?.accountLabel ?? "Antigravity") + " · " + ag.statusTitle)
+            if let pinned = ag.pinnedGroup {
+                tooltipLines.append(L10n.t("固定组：\(pinned.name) · \(ag.timestampLabel)", en: "Pinned group: \(pinned.name) · \(ag.timestampLabel)"))
+            }
+        }
+        button.toolTip = tooltipLines.joined(separator: "\n")
+        button.setAccessibilityLabel("CodexUsageBar " + (dualPicture?.imageDescription ?? picture?.imageDescription ?? (stacked ? lines.joined(separator: "，") : displayed.menuTitle)))
+    }
+
+    private func updateWindowAppearance() {
         let appearance: NSAppearance?
         switch state.preferences.appearance {
         case .dark: appearance = NSAppearance(named: .darkAqua)
         case .light: appearance = NSAppearance(named: .aqua)
         case .system: appearance = nil
         }
-        // AppKit owns appearance for both native hosts. A SwiftUI preferredColorScheme
+        // AppKit owns appearance for the native hosts. A SwiftUI preferredColorScheme
         // can retain the previous forced scheme when changed back to nil.
         popover.appearance = appearance
         popover.contentViewController?.view.appearance = appearance
@@ -154,13 +201,99 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         settingsWindow?.contentView?.appearance = appearance
         panelWindow?.appearance = appearance
         panelWindow?.contentView?.appearance = appearance
+        floatingPanel?.appearance = appearance
+        floatingPanel?.contentView?.appearance = appearance
+        floatingPanel?.alphaValue = state.preferences.effectiveFloatingOpacity
+        floatingPanel?.hasShadow = !state.preferences.effectiveFloatingStyle.isCodexStyle
     }
 
-    private func updateSignalTimer(for picture: TideMenuPicture?) {
-        let pulse = picture?.shouldPulse == true && !state.paused && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private func openFloatingWidget() {
+        guard floatingPanel == nil else { return }
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) }
+            ?? statusItem?.button?.window?.screen ?? NSScreen.main
+        let panel = TideFloatingWidgetPanel(state: state, screen: screen)
+        floatingPanel = panel
+        panel.delegate = self
+        updateWindowAppearance()
+        state.isFloatingWidgetPinned = true
+        updateFloatingWidgetVisibility()
+    }
+
+    private func toggleFloatingWidget() {
+        if floatingPanel != nil {
+            closeFloatingWidget(clearPreference: true)
+        } else {
+            state.preferences.floatingWidgetPinned = true
+            openFloatingWidget()
+        }
+        TideFeedback.haptic(.levelChange, enabled: state.preferences.effectiveHapticEnabled)
+        TideFeedback.playSound(.click, enabled: state.preferences.effectiveSoundEnabled)
+    }
+
+    private func closeFloatingWidget(clearPreference: Bool = false) {
+        if clearPreference { state.preferences.floatingWidgetPinned = false }
+        guard let panel = floatingPanel else { return }
+        saveFloatingWidgetFrame(panel)
+        panel.delegate = nil
+        panel.close()
+        panel.contentViewController = nil
+        floatingPanel = nil
+        state.isFloatingWidgetPinned = false
+    }
+
+    private func saveFloatingWidgetFrame(_ panel: NSWindow) {
+        let frame = panel.frame
+        var preferences = state.preferences
+        let changed = preferences.floatingWidgetWidth != frame.size.width
+            || preferences.floatingWidgetHeight != frame.size.height
+            || preferences.floatingWidgetX != frame.origin.x
+            || preferences.floatingWidgetY != frame.origin.y
+        guard changed else { return }
+        preferences.floatingWidgetWidth = frame.size.width
+        preferences.floatingWidgetHeight = frame.size.height
+        preferences.floatingWidgetX = frame.origin.x
+        preferences.floatingWidgetY = frame.origin.y
+        state.preferences = preferences
+    }
+
+    private func updateFloatingWidgetVisibility() {
+        let workspace = NSWorkspace.shared
+        let active = workspace.frontmostApplication?.bundleIdentifier
+        if let active, active != Bundle.main.bundleIdentifier {
+            lastExternalFrontmostBundleID = active
+        }
+        guard let panel = floatingPanel, state.isFloatingWidgetPinned else { return }
+        let effectiveFrontmost = active == Bundle.main.bundleIdentifier ? lastExternalFrontmostBundleID : active
+        let running = Set(workspace.runningApplications.compactMap(\.bundleIdentifier))
+        let allowSelf = settingsWindow?.isVisible == true
+        let shouldShow = state.preferences.shouldShowFloatingWidget(
+            frontmostBundleID: allowSelf ? active : effectiveFrontmost,
+            runningBundleIDs: running,
+            allowSelf: allowSelf
+        )
+        if shouldShow && !panel.isVisible { panel.orderFront(nil) }
+        if !shouldShow && panel.isVisible { panel.orderOut(nil) }
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard let panel = floatingPanel, notification.object as? NSWindow === panel else { return }
+        saveFloatingWidgetFrame(panel)
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard let panel = floatingPanel, notification.object as? NSWindow === panel else { return }
+        saveFloatingWidgetFrame(panel)
+    }
+
+    private func updateSignalTimer(for picture: TideMenuPicture?, dual: DualTideMenuPicture?) {
+        let pulse = (picture?.shouldPulse == true || dual?.shouldPulse == true) && !state.paused && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         guard pulse else {
             signalTimer?.invalidate()
-            if signalDimmed, let picture { statusItem.button?.image = picture.image() }
+            if signalDimmed {
+                if let dual { statusItem.button?.image = dual.image() }
+                else if let picture { statusItem.button?.image = picture.image() }
+            }
             signalTimer = nil
             signalDimmed = false
             return
@@ -168,9 +301,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         guard signalTimer == nil else { return }
         signalTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, let picture = self.menuImageKey?.picture, picture.shouldPulse else { return }
-                self.signalDimmed.toggle()
-                self.statusItem.button?.image = picture.image(dimmedSignal: self.signalDimmed)
+                guard let self else { return }
+                if let dual = self.menuImageKey?.dualPicture, dual.shouldPulse {
+                    self.signalDimmed.toggle()
+                    self.statusItem.button?.image = dual.image(dimmedSignal: self.signalDimmed)
+                } else if let picture = self.menuImageKey?.picture, picture.shouldPulse {
+                    self.signalDimmed.toggle()
+                    self.statusItem.button?.image = picture.image(dimmedSignal: self.signalDimmed)
+                }
             }
         }
     }
@@ -178,10 +316,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     @objc private func statusClicked() {
         if let event = NSApp.currentEvent, event.type == .rightMouseUp, let button = statusItem.button {
             let menu = NSMenu()
-            let refresh = NSMenuItem(title: "核验额度", action: #selector(refreshQuota), keyEquivalent: "r"); refresh.target = self; menu.addItem(refresh)
-            let settings = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ","); settings.target = self; menu.addItem(settings)
+            let refresh = NSMenuItem(title: L10n.t("核验额度", en: "Refresh Quota"), action: #selector(refreshQuota), keyEquivalent: "r"); refresh.target = self; menu.addItem(refresh)
+            let settings = NSMenuItem(title: L10n.t("设置…", en: "Settings…"), action: #selector(openSettings), keyEquivalent: ","); settings.target = self; menu.addItem(settings)
             menu.addItem(.separator())
-            let quit = NSMenuItem(title: "退出 CodexUsageBar", action: #selector(quit), keyEquivalent: "q"); quit.target = self; menu.addItem(quit)
+            let quit = NSMenuItem(title: L10n.t("退出 CodexUsageBar", en: "Quit CodexUsageBar"), action: #selector(quit), keyEquivalent: "q"); quit.target = self; menu.addItem(quit)
             NSMenu.popUpContextMenu(menu, with: event, for: button)
         } else if popover.isShown { popover.performClose(nil) } else { showPopover() }
     }
@@ -245,6 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         window.delegate = nil
         window.contentViewController = nil
         settingsWindow = nil
+        updateFloatingWidgetVisibility()
     }
     func windowDidMiniaturize(_ notification: Notification) {
         if let window = notification.object as? NSWindow, window === panelWindow { state.setPanelVisible(false) }
@@ -260,8 +399,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         let available = (button.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 900
         let maximum = max(160, available - 24)
         if let requestedHeight { state.panelPreferredHeight = requestedHeight }
+        let chromeHeight: CGFloat
+        if state.preferences.isAntigravityEnabled {
+            switch state.effectivePlatformTab {
+            case .codex:
+                chromeHeight = state.accountPickerPresented ? 104 : 176
+            case .overview, .antigravity:
+                chromeHeight = 96
+            }
+        } else {
+            chromeHeight = state.accountPickerPresented ? 68 : 138
+        }
         // Header, footer and resize grip remain outside the scrollable content.
-        let automatic = state.preferences.panelFitsScreen == true ? min(maximum, OrbitLayout.defaultPanelHeight) : (state.panelContentHeight > 0 ? min(OrbitLayout.defaultPanelHeight, state.panelContentHeight + (state.accountPickerPresented ? 66 : 108)) : OrbitLayout.defaultPanelHeight)
+        // Fit the full content height whenever the screen has room so tabs avoid unnecessary scrollbars.
+        let automatic = state.preferences.panelFitsScreen == true
+            ? min(maximum, OrbitLayout.defaultPanelHeight)
+            : (state.panelContentHeight > 0 ? min(maximum, ceil(state.panelContentHeight) + chromeHeight) : min(maximum, OrbitLayout.defaultPanelHeight))
         let desired = state.panelPreferredHeight ?? automatic
         let height = min(maximum, max(240, desired))
         let width = OrbitLayout.panelWidth
@@ -291,7 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             let host = NSHostingController(rootView: UsageSettingsView(state: state, size: frame.size))
             host.sizingOptions = []
             let window = NSWindow(contentViewController: host)
-            window.title = "CodexUsageBar 设置"
+            window.title = L10n.t("CodexUsageBar 设置", en: "CodexUsageBar Settings")
             window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
@@ -303,6 +456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         NSApp.activate(ignoringOtherApps: true)
         if settingsWindow?.isMiniaturized == true { settingsWindow?.deminiaturize(nil) }
         settingsWindow?.makeKeyAndOrderFront(nil)
+        updateFloatingWidgetVisibility()
     }
     @objc private func quit() { NSApp.terminate(nil) }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showPopover(); return true }
@@ -311,6 +465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         return .terminateLater
     }
     func applicationWillTerminate(_ notification: Notification) {
+        closeFloatingWidget()
         signalTimer?.invalidate()
         state.appUpdates.stop()
         for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }

@@ -9,8 +9,14 @@ enum MenuBarRenderer {
     static func colorHex(remaining: Double, rules: [PercentageColorRule]?) -> String? {
         rules?.first(where: { $0.matches(remaining) })?.hex
     }
-    static func percentageColor(remaining: Double, rules: [PercentageColorRule]?) -> NSColor {
-        colorHex(remaining: remaining, rules: rules).map(color) ?? PanelPalette.remainingQuotaColor(remaining)
+    static func percentageColor(remaining: Double, rules: [PercentageColorRule]?,
+                                thresholds: (low: Double, high: Double)? = nil) -> NSColor {
+        if let hex = colorHex(remaining: remaining, rules: rules) { return color(hex) }
+        if let thresholds {
+            if remaining >= thresholds.high { return .systemGreen }
+            return TidePalette.statusRGB(remaining, low: thresholds.low, high: thresholds.high)
+        }
+        return PanelPalette.remainingQuotaColor(remaining)
     }
     static func color(_ hex: String) -> NSColor {
         let rgb = UInt32(hex, radix: 16) ?? 0xFFFFFF
@@ -28,13 +34,11 @@ enum MenuBarRenderer {
     static func percentageColors(snapshot: QuotaSnapshot?, preferences p: Preferences, verified: Bool, now: Date) -> [NSColor] {
         guard verified else { return [] }
         let bucket = QuotaPresentation.selectedBucket(snapshot, preferences: p)
+        let thresholds = p.tideLowThreshold != nil || p.tideHighThreshold != nil
+            ? (low: p.tideLowThreshold ?? 20, high: p.tideHighThreshold ?? 50) : nil
         return [(p.showPrimary, bucket?.primary, p.primaryColorRules), (p.showSecondary, bucket?.secondary, p.secondaryColorRules)].compactMap { shown, window, rules in
             guard shown, let window, !window.isResetPending(at: now), let remaining = window.remaining else { return nil }
-            if let hex = colorHex(remaining: remaining, rules: rules) { return color(hex) }
-            if p.tideLowThreshold != nil || p.tideHighThreshold != nil {
-                return TidePalette.statusRGB(remaining, preferences: p)
-            }
-            return PanelPalette.remainingQuotaColor(remaining)
+            return percentageColor(remaining: remaining, rules: rules, thresholds: thresholds)
         }
     }
     static func title(snapshot: QuotaSnapshot?, preferences: Preferences, verified: Bool, now: Date) -> NSAttributedString {

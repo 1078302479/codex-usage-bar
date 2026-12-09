@@ -52,9 +52,7 @@ struct ResetCreditSummary: Codable, Equatable, Sendable {
         }
     }
     static func expiryLabel(_ date: Date) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "zh_CN")
-        f.timeZone = TimeZone(identifier: "Asia/Shanghai"); f.dateFormat = "yyyy-MM-dd HH:mm"
-        return f.string(from: date)
+        AppLocalization.formatDate(date, format: "yyyy-MM-dd HH:mm")
     }
     func expiringWithinThreeDays(now: Date) -> (count: Int, complete: Bool) {
         let details = availableDetails
@@ -65,18 +63,18 @@ struct ResetCreditSummary: Codable, Equatable, Sendable {
     }
     static func compactRemainingLabel(until expiry: Date, now: Date) -> String {
         let seconds = expiry.timeIntervalSince(now)
-        guard seconds > 0 else { return "已到期，待核验" }
-        if seconds < 3600 { return "约 \(max(1, Int(ceil(seconds / 60)))) 分钟" }
+        guard seconds > 0 else { return L10n.t("已到期，待核验", en: "Expired, awaiting verification") }
+        if seconds < 3600 { return L10n.t("约 \(max(1, Int(ceil(seconds / 60)))) 分钟", en: "About \(max(1, Int(ceil(seconds / 60)))) min") }
         let hours = Int(seconds / 3600)
-        return hours >= 24 ? "约 \(hours / 24) 天 \(hours % 24) 小时" : "约 \(hours) 小时"
+        return hours >= 24 ? L10n.t("约 \(hours / 24) 天 \(hours % 24) 小时", en: "About \(hours / 24)d \(hours % 24)h") : L10n.t("约 \(hours) 小时", en: "About \(hours)h")
     }
     static func remainingLabel(until expiry: Date, now: Date) -> String {
         let remaining = expiry.timeIntervalSince(now)
-        guard remaining > 0 else { return "已到期" }
+        guard remaining > 0 else { return L10n.t("已到期", en: "Expired") }
         let minutes = Int(ceil(remaining / 60))
         let days = minutes / (24 * 60)
         let hours = (minutes / 60) % 24
-        return "\(days) 天 \(hours) 小时 \(minutes % 60) 分钟后到期"
+        return L10n.t("\(days) 天 \(hours) 小时 \(minutes % 60) 分钟后到期", en: "Expires in \(days)d \(hours)h \(minutes % 60)m")
     }
 }
 
@@ -85,11 +83,19 @@ struct ResetCreditReminder: Equatable, Sendable {
     let identifier: String
     let fireAt: Date
     let expiresAt: Date
-    var body: String { "你有一张重置卡将于 " + ResetCreditSummary.expiryLabel(expiresAt) + "（北京时间）过期，记得按需使用。" }
+    var body: String {
+        let expiry = ResetCreditSummary.expiryLabel(expiresAt) + AppLocalization.timeZoneNoteSuffix
+        return L10n.t("你有一张重置卡将于 \(expiry) 过期，记得按需使用。", en: "You have a reset credit that expires at \(expiry).")
+    }
+
+    static func verifiedSnapshot(_ snapshot: QuotaSnapshot?, verified: Bool, now: Date) -> QuotaSnapshot? {
+        guard verified, let snapshot, let scope = snapshot.accountScope, !scope.isEmpty,
+              (-60...QuotaPresentation.staleAfter).contains(now.timeIntervalSince(snapshot.observedAt)) else { return nil }
+        return snapshot
+    }
 
     static func plan(snapshot: QuotaSnapshot?, verified: Bool, now: Date) -> [ResetCreditReminder] {
-        guard verified, let snapshot, let scope = snapshot.accountScope, !scope.isEmpty,
-              (-60...QuotaPresentation.staleAfter).contains(now.timeIntervalSince(snapshot.observedAt)),
+        guard let snapshot = verifiedSnapshot(snapshot, verified: verified, now: now), let scope = snapshot.accountScope,
               let summary = snapshot.resetCredits, let count = summary.availableCount, count > 0 else { return [] }
         // availableCount is authoritative; returned detail rows can be capped.
         return Array(summary.availableDetails.filter { $0.expiryDate.map { $0 > now } == true }.prefix(min(count, 32))).compactMap { credit in

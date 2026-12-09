@@ -11,8 +11,14 @@ xcrun swiftc -swift-version 6 -parse-as-library -O \
   "$ROOT"/native/Sources/*.swift -o "$APP/Contents/MacOS/CodexUsageBar"
 rm -rf "$APP/Contents/Resources/TideIcons"
 cp "$ROOT/native/Resources/TideIcons/rings-template.png" "$APP/Contents/Resources/TideMenuGlyph.png"
-xcrun swift -module-cache-path "$CACHE" "$ROOT/native/Tools/MakeIcon.swift" "$ROOT/.build/CodexUsageBar.iconset" "$ROOT/native/Resources/TideIcons/rings.png"
-iconutil -c icns "$ROOT/.build/CodexUsageBar.iconset" -o "$APP/Contents/Resources/TideRings.icns"
+ICONSET="$ROOT/.build/CodexUsageBar.iconset"
+ICON="$APP/Contents/Resources/TideRings.icns"
+ICON_TOOL=("$ROOT/native/Tools/MakeIcon.swift" "$ICONSET" "$ROOT/native/Resources/TideIcons/rings.png")
+xcrun swift -module-cache-path "$CACHE" "${ICON_TOOL[@]}"
+if ! iconutil -c icns "$ICONSET" -o "$ICON"; then
+  printf 'iconutil failed. Packaging the PNG icon variants directly.\n' >&2
+  xcrun swift -module-cache-path "$CACHE" "${ICON_TOOL[@]}" "$ICON"
+fi
 # The updater in existing releases requires this resource path.
 cp "$APP/Contents/Resources/TideRings.icns" "$APP/Contents/Resources/AppIcon.icns"
 rm -f "$APP/Contents/Resources/CodexServiceIcon.png" "$APP/Contents/Resources/UsageBarGauge.icns"
@@ -26,8 +32,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>CodexUsageBar</string>
 <key>CFBundleDisplayName</key><string>CodexUsageBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.20</string>
-<key>CFBundleVersion</key><string>25</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>27</string>
 <key>CFBundleIconFile</key><string>TideRings.icns</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>

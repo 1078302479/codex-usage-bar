@@ -5,9 +5,15 @@ struct ActivityHeatmap: NSViewRepresentable {
     let activity: TokenActivity
     let now: Date
     var compact = false
+    var tint: NSColor? = nil
+    var themeID = "indigo"
+    var hapticsEnabled = false
     func makeNSView(context: Context) -> ActivityHeatmapView { ActivityHeatmapView() }
     func updateNSView(_ view: ActivityHeatmapView, context: Context) {
         view.compact = compact
+        view.tint = tint
+        view.themeID = themeID
+        view.hapticsEnabled = hapticsEnabled
         view.update(days: TokenActivity.heatmapDays(now: now), values: activity.dailyValues)
     }
 }
@@ -16,11 +22,16 @@ struct ActivityHeatmap: NSViewRepresentable {
 /// This works in a transient NSPopover without waiting for AppKit's help manager.
 @MainActor
 final class ActivityHeatmapView: NSView {
+    static let compactHeight: CGFloat = 52
+    private static let compactGap: CGFloat = 2.5
     private var days: [String] = []
     private var values: [String: Double] = [:]
     private var hovered: Int?
     private var tracking: NSTrackingArea?
     var compact = false
+    var tint: NSColor? = nil
+    var themeID = "indigo"
+    var hapticsEnabled = false
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -37,12 +48,15 @@ final class ActivityHeatmapView: NSView {
         let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
         addTrackingArea(area); tracking = area
     }
-    private var cellWidth: CGFloat { compact ? min(7, max(1, (bounds.width - 25 * 2.5) / 26)) : max(1, (bounds.width - 22 - 25 * 3) / 26) }
+    private var cellWidth: CGFloat {
+        compact ? max(1, (bounds.width - 25 * Self.compactGap) / 26) : max(1, (bounds.width - 22 - 25 * 3) / 26)
+    }
+    private var cellHeight: CGFloat { compact ? (Self.compactHeight - 6 * Self.compactGap) / 7 : 10 }
     private var origin: NSPoint { compact ? .zero : NSPoint(x: 22, y: 22) }
-    private var columnStep: CGFloat { cellWidth + (compact ? 2.5 : 3) }
-    private var rowStep: CGFloat { compact ? 9.5 : 13 }
+    private var columnStep: CGFloat { cellWidth + (compact ? Self.compactGap : 3) }
+    private var rowStep: CGFloat { cellHeight + (compact ? Self.compactGap : 3) }
     private func cellRect(_ index: Int) -> NSRect {
-        NSRect(x: origin.x + CGFloat(index / 7) * columnStep, y: origin.y + CGFloat(index % 7) * rowStep, width: cellWidth, height: compact ? 7 : 10)
+        NSRect(x: origin.x + CGFloat(index / 7) * columnStep, y: origin.y + CGFloat(index % 7) * rowStep, width: cellWidth, height: cellHeight)
     }
     func index(at point: NSPoint) -> Int? {
         guard days.count == 182 else { return nil }
@@ -52,16 +66,19 @@ final class ActivityHeatmapView: NSView {
         let index = week * 7 + day
         return cellRect(index).contains(point) ? index : nil
     }
-    private func track(_ event: NSEvent) {
+    private func track(_ event: NSEvent, haptic: Bool = false) {
         let next = index(at: convert(event.locationInWindow, from: nil))
         if next != hovered {
+            if haptic, hapticsEnabled, next != nil {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
             hovered = next
             setAccessibilityValue(next.map { detail($0) } ?? "未选择日期")
             needsDisplay = true
         }
     }
     override func mouseEntered(with event: NSEvent) { track(event) }
-    override func mouseMoved(with event: NSEvent) { track(event) }
+    override func mouseMoved(with event: NSEvent) { track(event, haptic: true) }
     override func mouseDragged(with event: NSEvent) { track(event) }
     override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self); track(event) }
     override func mouseExited(with event: NSEvent) { hovered = nil; setAccessibilityValue("未选择日期"); needsDisplay = true }
@@ -81,14 +98,37 @@ final class ActivityHeatmapView: NSView {
         let resolved = dark && color == .secondaryLabelColor ? NSColor(srgbRed: 0.69, green: 0.72, blue: 0.77, alpha: 1) : color
         (value as NSString).draw(at: point, withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: resolved])
     }
+    static func palette(themeID: String, dark: Bool, tint: NSColor? = nil) -> [NSColor] {
+        let hex: [UInt32]
+        switch (themeID, dark) {
+        case ("github", false): hex = [0xEBEDF0, 0x9BE9A8, 0x40C463, 0x30A14E, 0x216E39]
+        case ("github", true): hex = [0x161B22, 0x0E4429, 0x006D32, 0x26A641, 0x39D353]
+        case ("lava", false): hex = [0xF5ECE9, 0xFFC9B7, 0xFF9677, 0xE95E41, 0xAB392A]
+        case ("lava", true): hex = [0x302523, 0x64312D, 0x9D4438, 0xDD6145, 0xFF9474]
+        case ("mono", false): hex = [0xECECEF, 0xC9C9CF, 0x9898A1, 0x61616C, 0x282831]
+        case ("mono", true): hex = [0x27272D, 0x505059, 0x747480, 0xA7A7B0, 0xDDDDE4]
+        case (_, false): hex = [0xF2F1EC, 0xDDD8FF, 0xB5ABFF, 0x9282FF, 0x6853DD]
+        case (_, true): hex = [0x272A32, 0x44386D, 0x6555A0, 0x8B76DE, 0xB0A0FF]
+        }
+        let colors = hex.map {
+            NSColor(srgbRed: CGFloat(($0 >> 16) & 255) / 255, green: CGFloat(($0 >> 8) & 255) / 255,
+                    blue: CGFloat($0 & 255) / 255, alpha: 1)
+        }
+        guard let tint else { return colors }
+        return [colors[0]] + [0.24, 0.48, 0.76, 1.0].map { tint.withAlphaComponent($0) }
+    }
+
+    static func level(value: Double, peak: Double) -> Int {
+        guard value > 0, peak > 0 else { return 0 }
+        return max(1, Int(ceil(sqrt(min(1, value / peak)) * 4)))
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard days.count == 182 else { return }
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let palette: [NSColor] = dark
-            ? [NSColor(white: 0.21, alpha: 1), NSColor(red: 0.37, green: 0.33, blue: 0.46, alpha: 1), NSColor(red: 0.48, green: 0.41, blue: 0.59, alpha: 1), NSColor(red: 0.60, green: 0.50, blue: 0.73, alpha: 1), NSColor(red: 0.71, green: 0.62, blue: 0.85, alpha: 1)]
-            : [NSColor(white: 0.965, alpha: 1), NSColor(red: 0.88, green: 0.85, blue: 0.94, alpha: 1), NSColor(red: 0.76, green: 0.70, blue: 0.88, alpha: 1), NSColor(red: 0.65, green: 0.56, blue: 0.80, alpha: 1), NSColor(red: 0.50, green: 0.39, blue: 0.69, alpha: 1)]
         let peak = values.values.max() ?? 0
+        let palette = Self.palette(themeID: themeID, dark: dark, tint: tint)
         if !compact {
             var previousMonth = ""
             for week in 0..<26 {
@@ -106,18 +146,13 @@ final class ActivityHeatmapView: NSView {
         for index in days.indices {
             let rect = cellRect(index)
             let path = NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2)
-            if compact {
-                let value = values[days[index]] ?? 0
-                let level = value <= 0 || peak <= 0 ? 0 : max(1, min(4, Int(ceil(sqrt(value / peak) * 4))))
-                let track = dark ? NSColor(srgbRed: 0.153, green: 0.165, blue: 0.196, alpha: 1) : NSColor(srgbRed: 0.953, green: 0.949, blue: 0.933, alpha: 1)
-                let color = track.blended(withFraction: CGFloat(level) / 4, of: NSColor(srgbRed: 0.482, green: 0.424, blue: 1, alpha: 1)) ?? track
-                color.setFill(); path.fill()
-            } else if let value = values[days[index]] {
-                let level = value <= 0 || peak <= 0 ? 0 : max(1, min(4, Int(ceil(sqrt(value / peak) * 4))))
-                palette[level].setFill(); path.fill()
-            } else {
-                (dark ? NSColor(white: 0.205, alpha: 1) : NSColor(white: 0.97, alpha: 1)).setFill(); path.fill()
-                if !dark { NSColor.separatorColor.withAlphaComponent(0.30).setStroke(); path.lineWidth = 0.5; path.stroke() }
+            let value = values[days[index]]
+            palette[Self.level(value: value ?? 0, peak: peak)].setFill()
+            path.fill()
+            if value == nil && !compact && !dark {
+                NSColor.separatorColor.withAlphaComponent(0.30).setStroke()
+                path.lineWidth = 0.5
+                path.stroke()
             }
             if hovered == index {
                 NSColor.controlAccentColor.setStroke(); path.lineWidth = 1.5; path.stroke()

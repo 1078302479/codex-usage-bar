@@ -14,6 +14,16 @@ import AppKit
         precondition(view.index(at: NSPoint(x: 23, y: 115)) == nil)
         view.setFrameSize(NSSize(width: 300, height: 138))
         precondition(view.index(at: NSPoint(x: 297, y: 102)) == 181)
-        print("9 heatmap hit-region checks passed")
+        view.compact = true
+        view.setFrameSize(NSSize(width: 314, height: ActivityHeatmapView.compactHeight))
+        precondition(view.index(at: NSPoint(x: 1, y: 1)) == 0)
+        precondition(view.index(at: NSPoint(x: 1, y: 8)) == 1)
+        precondition(view.index(at: NSPoint(x: 13, y: 1)) == 7)
+        precondition(view.index(at: NSPoint(x: 313, y: 51)) == 181)
+        precondition(view.index(at: NSPoint(x: 10, y: 1)) == nil)
+        precondition(view.index(at: NSPoint(x: 1, y: 6)) == nil)
+        view.setFrameSize(NSSize(width: 260, height: ActivityHeatmapView.compactHeight))
+        precondition(view.index(at: NSPoint(x: 259, y: 51)) == 181)
+        print("16 heatmap hit-region checks passed")
     }
 }

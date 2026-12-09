@@ -17,25 +17,25 @@ enum UpdateStatus: Equatable {
 
     var title: String {
         switch self {
-        case .waiting: return "尚未核验"
-        case .checking: return "正在核验"
-        case .verified: return "已核验"
-        case .stale: return "数据已过期"
-        case .resetPending: return "重置待确认"
-        case .sleeping: return "休眠暂停"
+        case .waiting: return L10n.t("尚未核验", en: "Unverified")
+        case .checking: return L10n.t("正在核验", en: "Checking")
+        case .verified: return L10n.t("已核验", en: "Verified")
+        case .stale: return L10n.t("数据已过期", en: "Stale")
+        case .resetPending: return L10n.t("重置待确认", en: "Reset pending")
+        case .sleeping: return L10n.t("休眠暂停", en: "Paused during sleep")
         case .failed(let failure):
             switch failure {
-            case .networkUnavailable: return "网络请求失败"
-            case .serviceUnavailable: return "服务暂不可用"
-            case .timeout: return "核验超时"
-            case .processStopped: return "连接已断开"
-            case .authRequired: return "需要登录"
-            case .unsupported: return "版本不兼容"
-            case .missingCLI: return "未找到 Codex"
-            case .permissionDenied: return "启动被阻止"
-            case .invalidResponse: return "数据无法识别"
-            case .accountChanged: return "账号变化待核验"
-            case .noQuota: return "暂无套餐额度"
+            case .networkUnavailable: return L10n.t("网络请求失败", en: "Network error")
+            case .serviceUnavailable: return L10n.t("服务暂不可用", en: "Service unavailable")
+            case .timeout: return L10n.t("核验超时", en: "Check timed out")
+            case .processStopped: return L10n.t("连接已断开", en: "Disconnected")
+            case .authRequired: return L10n.t("需要登录", en: "Sign-in required")
+            case .unsupported: return L10n.t("版本不兼容", en: "Unsupported version")
+            case .missingCLI: return L10n.t("未找到 Codex", en: "Codex not found")
+            case .permissionDenied: return L10n.t("启动被阻止", en: "Launch blocked")
+            case .invalidResponse: return L10n.t("数据无法识别", en: "Unrecognized response")
+            case .accountChanged: return L10n.t("账号变化待核验", en: "Account changed")
+            case .noQuota: return L10n.t("暂无套餐额度", en: "No quota available")
             }
         }
     }

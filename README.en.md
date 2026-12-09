@@ -8,6 +8,14 @@
 
 The Windows edition shows quota and reset credits in the Codex sidebar. Its installation guide and screenshot are on the Windows branch. [Windows branch guide](https://github.com/1078302479/codex-usage-bar/blob/windows/README.en.md) · [Windows release](https://github.com/1078302479/codex-usage-bar/releases/tag/windows-v0.1.7)
 
+## v0.2.0 · Tide Studio & Dual Platform
+
+- **Dual-Platform Tide**: Enable Antigravity in Settings → Connection & Updates to view both Codex and Antigravity quotas in one popup and menu bar.
+- **Forecast v2 & Reminders**: Adds quota recovery alerts, all-account reset credit reminders, persistent time-weighted depletion forecasting with 7-day trend, and configurable time zone & bilingual UI.
+- **Theme Engine & Seamless Widget**: Four light/dark skins (Tide, Liquid Glass, Mono, Terminal), custom liquid colors, animated fluid waves and Surfing pace, three-tier view modes & module ordering, multi-palette heatmap with sanitized PNG share cards, Mini Bottles menu style, and a borderless Codex-sidebar-integrated desktop widget.
+
+[Release notes](docs/releases/v0.2.0.md)
+
 ## v0.1.20 · Tide interface
 
 - Wave and Tide cards show both quota windows, reset countdowns, and a depletion forecast. Reset credits, Token activity, and the heatmap share the same popup.

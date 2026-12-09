@@ -64,22 +64,52 @@ private struct TideAccountOverview: View {
     @ObservedObject var account: AppState
     let openSettings: () -> Void
 
+    private var visibleModules: [TidePanelModule] {
+        let preferences = owner.preferences
+        switch preferences.effectiveViewMode {
+        case .mini: return [.tanks]
+        case .standard: return preferences.effectiveModuleOrder.filter { [.tanks, .forecast, .credits].contains($0) }
+        case .full: return preferences.effectiveModuleOrder.filter { !preferences.effectiveHiddenModules.contains($0) }
+        }
+    }
+
     var body: some View {
+        VStack(spacing: spacing) {
+            ForEach(visibleModules) { module in
+                switch module {
+                case .tanks: tanks
+                case .forecast: forecast
+                case .credits:
+                    TideCreditsCard(account: account) {
+                        owner.settingsTab = .reminders
+                        openSettings()
+                    }
+                case .summary:
+                    TideActivityCard(account: account, showHeatmap: false)
+                case .heatmap:
+                    TideActivityCard(account: account, showSummary: false)
+                }
+            }
+        }
+    }
+
+    private var spacing: CGFloat { owner.preferences.panelCompact == true ? 7 : 10 }
+
+    private var tanks: some View {
         let bucket = account.bucket
         let singleSecondary = account.isFreeAccount && bucket?.primary == nil
-        let projection = account.tideProjection
-        VStack(spacing: owner.preferences.panelCompact == true ? 7 : 10) {
+        return VStack(spacing: spacing) {
             if let buckets = account.snapshot?.buckets, buckets.count > 1 {
-                Picker("额度", selection: Binding(get: { bucket?.id ?? "codex" }, set: { account.preferences.selectedBucket = $0 })) {
+                Picker(L10n.t("额度", en: "Quota"), selection: Binding(get: { bucket?.id ?? "codex" }, set: { account.preferences.selectedBucket = $0 })) {
                     ForEach(buckets) { Text($0.displayName).tag($0.id) }
                 }.font(.system(size: 11))
             }
             HStack(spacing: 10) {
                 TideTank(account: account, window: singleSecondary ? bucket?.secondary : bucket?.primary,
-                         title: account.isFreeAccount ? "周期额度" : "浪 · " + (bucket?.primary?.label.replacingOccurrences(of: "窗口", with: "") ?? "短周期"),
+                         title: account.isFreeAccount ? L10n.t("周期额度", en: "Quota Window") : L10n.t("浪 · ", en: "Wave · ") + (bucket?.primary?.label.replacingOccurrences(of: L10n.t("窗口", en: " window"), with: "") ?? L10n.t("短周期", en: "Short")),
                          kind: singleSecondary ? .long : .short)
                 if !account.isFreeAccount {
-                    TideTank(account: account, window: bucket?.secondary, title: "潮 · " + (bucket?.secondary?.label.replacingOccurrences(of: "窗口", with: "") ?? "长周期"),
+                    TideTank(account: account, window: bucket?.secondary, title: L10n.t("潮 · ", en: "Tide · ") + (bucket?.secondary?.label.replacingOccurrences(of: L10n.t("窗口", en: " window"), with: "") ?? L10n.t("长周期", en: "Long")),
                              kind: .long)
                 }
             }
@@ -89,22 +119,23 @@ private struct TideAccountOverview: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if bucket?.spendControlReached == true || bucket?.rateLimitReachedType != nil {
-                Label("服务商报告了使用限制，请同时查看客户端提示。", systemImage: "exclamationmark.triangle")
+                Label(L10n.t("服务商报告了使用限制，请同时查看客户端提示。", en: "The provider reported a usage restriction. Check the client for details."), systemImage: "exclamationmark.triangle")
                     .font(.system(size: 10)).foregroundStyle(TidePalette.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            let recommendation = owner.tideRecommendation(for: account).flatMap { target in
-                target.state.bucket?.primary?.remaining.map { (target.id, owner.tideAvatarLabel(target.id), $0) }
-            }
-            let reset = bucket?.primary?.resetDate.flatMap { $0 > account.now ? $0 : nil }
-            TideForecastCard(projection: projection, reset: reset, windowLabel: bucket?.primary?.shortLabel ?? "短周期", recommendation: recommendation) {
-                owner.selectedAccountID = $0
-                owner.accountPickerPresented = true
-            }
-            TideCreditsCard(account: account) {
-                owner.settingsTab = .reminders; openSettings()
-            }
-            TideActivityCard(account: account)
+        }
+    }
+
+    private var forecast: some View {
+        let bucket = account.bucket
+        let recommendation = owner.tideRecommendation(for: account).flatMap { target in
+            target.state.bucket?.primary?.remaining.map { (target.id, owner.tideAvatarLabel(target.id), $0) }
+        }
+        let reset = bucket?.primary?.resetDate.flatMap { $0 > account.now ? $0 : nil }
+        return TideForecastCard(projection: account.tideProjection, reset: reset, windowLabel: bucket?.primary?.shortLabel ?? L10n.t("短周期", en: "Short"),
+                         recommendation: recommendation, longTerm: account.tideLongTermProjection) {
+            owner.selectedAccountID = $0
+            owner.accountPickerPresented = true
         }
     }
 }
@@ -259,6 +290,10 @@ private struct TideHoldSwitch: View {
             performSwitch()
         } onPressingChanged: { pressing in
             guard enabled else { return }
+            if pressing && !preview {
+                TideFeedback.haptic(enabled: owner.preferences.effectiveHapticEnabled)
+                TideFeedback.playSound(.click, enabled: owner.preferences.effectiveSoundEnabled)
+            }
             withAnimation(pressing ? .linear(duration: 0.8) : .easeOut(duration: 0.15)) {
                 interaction.progress = pressing ? 1 : 0
             }
@@ -284,7 +319,11 @@ private struct TideHoldSwitch: View {
     private func performSwitch() {
         guard owner.canSwitchAccount(id) else { return }
         if preview { _ = controller.confirmProfile(scope: account.snapshot?.accountScope) }
-        else { controller.switchToProfile(id, cliPath: owner.preferences.cliPath) }
+        else {
+            TideFeedback.haptic(.levelChange, enabled: owner.preferences.effectiveHapticEnabled)
+            TideFeedback.playSound(.click, enabled: owner.preferences.effectiveSoundEnabled)
+            controller.switchToProfile(id, cliPath: owner.preferences.cliPath)
+        }
         owner.accountPickerPresented = false
     }
 }

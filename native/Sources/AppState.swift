@@ -36,8 +36,8 @@ final class AppState: ObservableObject {
         }
         return controller
     }()
-    private var reminderSnapshot: QuotaSnapshot?
-    private var reminderVerified = false
+    private var reminderEntries: [(snapshot: QuotaSnapshot?, verified: Bool)] = []
+    private var reminderScope: ResetCreditReminderScope = .activeOnly
     var onReminderDataChange: (() -> Void)?
     private var isDuplicateScope: ((String) -> Bool)?
     private var canDiscardDuplicateLogin: (() -> Bool)?
@@ -51,14 +51,20 @@ final class AppState: ObservableObject {
         guard dualClient.detected else { return nil }
         return dualClient.activeSecondary ? secondAccount : self
     }
+    private var creditReminderAccounts: [AppState] {
+        if reminders.scope == .allAccounts {
+            return homeAccounts.map(\.state).filter { !$0.isSigningOut }
+        }
+        return reminderAccount.map { [$0] } ?? []
+    }
+
     func syncActiveReminders(force: Bool = false) {
         guard codexHome == nil else { onReminderDataChange?(); return }
-        let account = reminderAccount
-        let snapshot = account?.snapshot
-        let valid = account?.verified == true && !paused
-        guard force || snapshot != reminderSnapshot || valid != reminderVerified else { return }
-        reminderSnapshot = snapshot; reminderVerified = valid
-        reminders.update(snapshot: snapshot, verified: valid)
+        let entries = creditReminderAccounts.map { (snapshot: $0.snapshot, verified: $0.verified && !paused) }
+        guard force || reminderScope != reminders.scope || !entries.elementsEqual(reminderEntries, by: { $0 == $1 }) else { return }
+        reminderScope = reminders.scope
+        reminderEntries = entries
+        reminders.update(entries: entries)
         lowQuotaReminders.check()
         configureCreditCheck()
     }
@@ -121,6 +127,17 @@ final class AppState: ObservableObject {
     let lowQuotaReminders: LowQuotaReminderController
     @Published var panelHeight: CGFloat = 800
     @Published var settingsTab: SettingsTab = .menuBar
+    @Published var activePlatformTab: PanelPlatformTab = .overview {
+        didSet {
+            guard oldValue != activePlatformTab else { return }
+            if activePlatformTab != .codex { accountPickerPresented = false }
+            onPanelResize?(nil)
+        }
+    }
+    var effectivePlatformTab: PanelPlatformTab {
+        preferences.isAntigravityEnabled ? activePlatformTab : .codex
+    }
+    let antigravity: AntigravityState
     private var lastCreditDetailsDefault: Bool?
     func applyCreditDetailsDefault(expanded: Bool) {
         guard lastCreditDetailsDefault != expanded else { return }
@@ -305,6 +322,9 @@ final class AppState: ObservableObject {
         if started { account.start() }
         account.setPanelVisible(panelVisible)
     }
+    @Published var isFloatingWidgetPinned = false
+    var onToggleFloatingWidget: (() -> Void)?
+
     var panelContentHeight: CGFloat = 0
     var panelPreferredHeight: CGFloat?
     var panelDragStart: CGFloat?
@@ -317,9 +337,20 @@ final class AppState: ObservableObject {
 
     @Published var preferences: Preferences {
         didSet {
+            if codexHome == nil {
+                AppLocalization.apply(timeZone: preferences.effectiveTimeZoneMode, language: preferences.effectiveAppLanguage)
+                if oldValue.effectiveTimeZoneMode != preferences.effectiveTimeZoneMode ||
+                    oldValue.effectiveAppLanguage != preferences.effectiveAppLanguage {
+                    objectWillChange.send()
+                }
+            }
             if let data = try? JSONEncoder().encode(preferences) { defaults.set(data, forKey: "preferences.v1") }
             if oldValue.refreshMode != preferences.refreshMode { configurePolling() }
-            if oldValue.panelFitsScreen != preferences.panelFitsScreen { panelPreferredHeight = nil; onPanelResize?(nil) }
+            if oldValue.panelFitsScreen != preferences.panelFitsScreen ||
+                oldValue.effectiveViewMode != preferences.effectiveViewMode {
+                panelPreferredHeight = nil
+                onPanelResize?(nil)
+            }
             if oldValue.selectedBucket != preferences.selectedBucket { configureResetCheck() }
             if oldValue.cliPath != preferences.cliPath {
                 cancelSignIn()
@@ -330,6 +361,12 @@ final class AppState: ObservableObject {
             }
             if let secondAccount, secondAccount.preferences != preferences { secondAccount.preferences = preferences }
             for account in additionalAccounts.values where account.preferences != preferences { account.preferences = preferences }
+            if codexHome == nil {
+                antigravity.applyPreferences(preferences)
+                if !preferences.isAntigravityEnabled && activePlatformTab != .codex {
+                    activePlatformTab = .codex
+                }
+            }
             onDisplayChange?()
         }
     }
@@ -337,12 +374,24 @@ final class AppState: ObservableObject {
     @Published var activityError: String?
     @Published var activityUpdatedAt: Date?
     private var activityAttemptAt: Date?
-    private(set) var tideHistory = TideQuotaHistory()
+    private(set) var tideHistory: TideQuotaHistory
     @Published var snapshot: QuotaSnapshot?
     @Published var verified = false
     @Published var isRefreshing = false
     @Published var now = Date()
-    @Published var lastClientChange: Date?
+    @Published var lastClientChange: Date? {
+        didSet {
+            guard lastClientChange != oldValue else { return }
+            now = Date()
+            scheduleTidePaceExpiry()
+            onDisplayChange?()
+        }
+    }
+    @Published private(set) var lastQuotaDropAt: Date? {
+        didSet { if lastQuotaDropAt != oldValue { scheduleTidePaceExpiry() } }
+    }
+    private var previousVerifiedQuota: QuotaSnapshot?
+    private var tidePaceExpiry: Task<Void, Never>?
     @Published var lastReason = "启动核验"
     @Published var watchingClient = false
     @Published var cliDraft = ""
@@ -472,13 +521,19 @@ final class AppState: ObservableObject {
         cancelSignIn()
         invalidateConnection()
         isSigningOut = true
+        syncActiveReminders()
         loginMessage = "正在退出登录…"
         let epoch = configurationEpoch
         let barrier = connectionBarrier
         Task { [weak self, client] in
             guard let self else { return }
             var succeeded = false
-            defer { isSigningOut = false; onDisplayChange?(); completion?(succeeded) }
+            defer {
+                isSigningOut = false
+                syncActiveReminders()
+                onDisplayChange?()
+                completion?(succeeded)
+            }
             await barrier?.value
             guard configurationEpoch == epoch else { return }
             do {
@@ -508,16 +563,21 @@ final class AppState: ObservableObject {
     }
 
     func refreshAllAccounts() {
-        if codexHome == nil && !paused { dualClient.detectRunningAccount(force: true) }
+        if codexHome == nil && !paused {
+            dualClient.detectRunningAccount(force: true)
+            if preferences.isAntigravityEnabled { antigravity.refresh(manual: true) }
+        }
         refresh()
         secondAccount?.refresh()
         for account in additionalAccounts.values { account.refresh() }
     }
 
     init(defaults: UserDefaults = .standard, client: any QuotaClient = CodexClient(), recovery: RecoveryPolicy = RecoveryPolicy(), reminderCenter: any ReminderNotificationCenter = SystemReminderCenter(), codexHome: URL? = nil,
-         loginOpener: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }, secondaryFactory: (() -> AppState)? = nil) {
+         loginOpener: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) }, secondaryFactory: (() -> AppState)? = nil,
+         antigravityClient: any AntigravityQuotaClient = AntigravityClient()) {
         precondition(!recovery.retryDelays.isEmpty && recovery.retryDelays.allSatisfy { $0 > 0 && $0.isFinite })
         self.defaults = defaults; self.client = client; self.recovery = recovery
+        tideHistory = TideQuotaHistory(defaults: defaults, storageKey: "tide-quota-history.v1")
         self.localAccountRemoved = defaults.bool(forKey: "local-account-removed.v1")
         self.tideAvatarSlots = (defaults.dictionary(forKey: "tide.avatar-slots.v1") as? [String: Int] ?? [:])
             .filter { UUID(uuidString: $0.key) != nil && (2...1_000_000).contains($0.value) }
@@ -525,15 +585,52 @@ final class AppState: ObservableObject {
         self.loginOpener = loginOpener; self.secondaryFactory = secondaryFactory
         reminders = ResetCreditReminderController(defaults: defaults, center: reminderCenter)
         lowQuotaReminders = LowQuotaReminderController(defaults: defaults, center: reminderCenter)
-        if let data = defaults.data(forKey: "preferences.v1"), let saved = try? JSONDecoder().decode(Preferences.self, from: data) { preferences = saved }
-        else { preferences = Preferences() }
+        let loadedPreferences: Preferences
+        if let data = defaults.data(forKey: "preferences.v1"), let saved = try? JSONDecoder().decode(Preferences.self, from: data) { loadedPreferences = saved }
+        else { loadedPreferences = Preferences() }
+        preferences = loadedPreferences
+        if codexHome == nil {
+            AppLocalization.apply(timeZone: loadedPreferences.effectiveTimeZoneMode, language: loadedPreferences.effectiveAppLanguage)
+        }
+        let agPreferences = codexHome == nil ? loadedPreferences : Preferences()
+        antigravity = AntigravityState(defaults: defaults, client: antigravityClient, recovery: recovery, preferences: agPreferences)
+        reminderScope = reminders.scope
+        if !loadedPreferences.isAntigravityEnabled { activePlatformTab = .codex }
         if let data = defaults.data(forKey: "quota-cache.v1") { snapshot = try? JSONDecoder().decode(QuotaSnapshot.self, from: data) }
-        reminders.onConfigurationChange = { [weak self] in self?.configureCreditCheck() }
-        reminders.onNeedsRefresh = { [weak self] in self?.reminderAccount?.scheduleRefresh(reason: "重置卡提醒核验", delay: 0) }
+        if codexHome == nil {
+            antigravity.onDisplayChange = { [weak self] in
+                self?.objectWillChange.send()
+                self?.lowQuotaReminders.check()
+                self?.onDisplayChange?()
+            }
+            lowQuotaReminders.activeAntigravitySnapshot = { [weak self] in
+                guard let self, !self.paused, self.preferences.isAntigravityEnabled,
+                      self.antigravity.verified, self.antigravity.lastFailure == nil else { return nil }
+                return self.antigravity.snapshot
+            }
+        }
+        reminders.onConfigurationChange = { [weak self] in
+            guard let self else { return }
+            if self.reminderScope != self.reminders.scope {
+                self.syncActiveReminders()
+                self.objectWillChange.send()
+            } else {
+                self.configureCreditCheck()
+            }
+        }
+        reminders.onNeedsRefresh = { [weak self] in
+            guard let self else { return }
+            for account in self.creditReminderAccounts {
+                account.scheduleRefresh(reason: "重置卡提醒核验", delay: 0)
+            }
+        }
         lowQuotaReminders.activeSnapshot = { [weak self] in
             guard let self, !self.paused, !self.dualClient.isSwitching, let account = self.reminderAccount,
                   account.verified, !account.isSigningOut else { return nil }
             return account.snapshot
+        }
+        lowQuotaReminders.activeBucket = { [weak self] snapshot in
+            QuotaPresentation.selectedBucket(snapshot, preferences: self?.preferences ?? Preferences())
         }
         lowQuotaReminders.activeForecast = { [weak self] now in
             guard let self, !self.paused, !self.dualClient.isSwitching, let account = self.reminderAccount else { return nil }
@@ -546,7 +643,11 @@ final class AppState: ObservableObject {
                                              projection: account.tideProjection, recommendation: recommendation, now: now)
         }
         lowQuotaReminders.onNeedsRefresh = { [weak self] in
-            self?.reminderAccount?.scheduleRefresh(reason: "低额度提醒核验", delay: 0)
+            guard let self else { return }
+            self.reminderAccount?.scheduleRefresh(reason: "低额度提醒核验", delay: 0)
+            if self.codexHome == nil && self.preferences.isAntigravityEnabled {
+                self.antigravity.refresh(manual: false)
+            }
         }
     }
 
@@ -556,9 +657,77 @@ final class AppState: ObservableObject {
     var isFreeAccount: Bool {
         (snapshot?.planType ?? bucket?.planType)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "free"
     }
+    var tidePace: TidePace { tidePace(lowThreshold: preferences.tideLowThreshold ?? 20) }
+
+    func tidePace(lowThreshold: Double) -> TidePace {
+        var remaining: Double?
+        if let window = bucket?.primary, window.windowDurationMins == 300,
+           verified, !isSigningOut, !window.isResetPending(at: now) {
+            remaining = window.remaining
+        }
+        if let remaining, remaining < lowThreshold { return .low }
+        if !paused, !isSigningOut,
+           recentTideActivity.map({ now.timeIntervalSince($0) <= 30 }) == true {
+            return .surging
+        }
+        if let remaining, remaining >= 99.5 { return .full }
+        return .calm
+    }
+
+    private var recentTideActivity: Date? {
+        [lastClientChange, lastQuotaDropAt].compactMap { $0 }.max()
+    }
+
+    private func scheduleTidePaceExpiry() {
+        tidePaceExpiry?.cancel()
+        tidePaceExpiry = nil
+        guard !paused, let activity = recentTideActivity else { return }
+        let delay = activity.addingTimeInterval(31).timeIntervalSinceNow
+        guard delay > 0 else { return }
+        tidePaceExpiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)); try Task.checkCancellation() } catch { return }
+            guard let self else { return }
+            self.tidePaceExpiry = nil
+            self.now = Date()
+            self.onDisplayChange?()
+        }
+    }
+
+    private func recordVerifiedQuotaDrop(_ result: QuotaSnapshot) {
+        let previous = previousVerifiedQuota
+        previousVerifiedQuota = result
+        let currentBucket = QuotaPresentation.selectedBucket(result, preferences: preferences)
+        let previousBucket = QuotaPresentation.selectedBucket(previous, preferences: preferences)
+        guard let scope = result.accountScope, previous?.accountScope == scope,
+              currentBucket?.id == previousBucket?.id,
+              result.observedAt >= (previous?.observedAt ?? .distantPast) else {
+            lastQuotaDropAt = nil
+            return
+        }
+        func windowChanged(_ current: QuotaWindow?, _ old: QuotaWindow?) -> Bool {
+            guard let current, let old,
+                  let reset = current.resetDate, reset == old.resetDate,
+                  let rem = current.remaining, let oldRem = old.remaining else { return false }
+            return rem != oldRem
+        }
+        if windowChanged(currentBucket?.primary, previousBucket?.primary)
+            || windowChanged(currentBucket?.secondary, previousBucket?.secondary) {
+            lastQuotaDropAt = result.observedAt
+        } else if let prevChange = lastClientChange, result.observedAt.timeIntervalSince(prevChange) <= 20 {
+            // Keep surging briefly while client logs are still actively changing.
+        } else if lastQuotaDropAt != nil {
+            // Quota stabilized on the latest verified poll: return to calm.
+            lastQuotaDropAt = nil
+        }
+    }
+
     var tideProjection: TideQuotaHistory.Projection? {
         guard verified, !paused, !isSigningOut, lastFailure == nil else { return nil }
         return tideHistory.projection(bucket: bucket, now: now)
+    }
+    var tideLongTermProjection: TideQuotaHistory.LongTermProjection? {
+        guard verified, !paused, !isSigningOut, lastFailure == nil else { return nil }
+        return tideHistory.longTermProjection(bucket: bucket, now: now)
     }
     func recordQuotaObservation(_ snapshot: QuotaSnapshot) { tideHistory.record(snapshot) }
     func tideAvatarIndex(_ id: String) -> Int {
@@ -583,28 +752,28 @@ final class AppState: ObservableObject {
     var statusDetail: String {
         let detail: String
         switch updateStatus {
-        case .sleeping: detail = "已暂停查询，唤醒后重新核验。"
-        case .checking: detail = "正在向服务商核验当前登录账号与额度。"
-        case .waiting: detail = "尚未取得当前账号的有效额度，可点击刷新。"
-        case .verified: detail = "额度已由服务商确认；其他设备的变化需等下一次核验。"
-        case .stale: detail = "超过 5 分钟未成功核验，显示上次记录；菜单栏以 * 标记。"
-        case .resetPending: detail = "预计重置时间已到，等待服务商确认，不自动补为 100%。"
+        case .sleeping: detail = L10n.t("已暂停查询，唤醒后重新核验。", en: "Checks are paused until the Mac wakes.")
+        case .checking: detail = L10n.t("正在向服务商核验当前登录账号与额度。", en: "Verifying the active account and quota with the provider.")
+        case .waiting: detail = L10n.t("尚未取得当前账号的有效额度，可点击刷新。", en: "Quota for the active account is unavailable. Refresh to check again.")
+        case .verified: detail = L10n.t("额度已由服务商确认；其他设备的变化需等下一次核验。", en: "Quota is verified. Changes from other devices appear after the next check.")
+        case .stale: detail = L10n.t("超过 5 分钟未成功核验，显示上次记录；菜单栏以 * 标记。", en: "Showing the last verified quota after 5 minutes without a successful check. The menu bar marks it with *.")
+        case .resetPending: detail = L10n.t("预计重置时间已到，等待服务商确认，不自动补为 100%。", en: "Reset is due. Waiting for confirmation from the provider.")
         case .failed(let failure): detail = failure.localizedDescription
         }
         if let nextRetryAt {
-            let f = DateFormatter(); f.locale = Locale(identifier: "zh_CN"); f.timeZone = TimeZone(identifier: "Asia/Shanghai"); f.dateFormat = "HH:mm:ss"
-            return detail + " 下次自动重试 " + f.string(from: nextRetryAt) + "。"
+            let retryTime = AppLocalization.formatDate(nextRetryAt, format: "HH:mm:ss")
+            return detail + L10n.t(" 下次自动重试 \(retryTime)。", en: " Next automatic retry at \(retryTime).")
         }
         return detail
     }
     var watchDescription: String {
-        if preferences.refreshMode != .followClient { return preferences.refreshMode.title + "向服务商核验" }
-        return (watchingClient ? "跟随客户端额度变化；" : "未发现本机日志；") + "面板显示时每 15 秒、后台每 60 秒补充核验额度"
+        if preferences.refreshMode != .followClient { return preferences.refreshMode.title + L10n.t("向服务商核验", en: " quota check") }
+        return (watchingClient ? L10n.t("跟随客户端额度变化；", en: "Following client quota changes. ") : L10n.t("未发现本机日志；", en: "Local client logs unavailable. ")) + L10n.t("面板显示时每 15 秒、后台每 60 秒补充核验额度", en: "Checks run every 15 seconds with the panel open and every 60 seconds in the background.")
     }
     var timestampLabel: String {
-        if let date = lastSuccessfulAt { return "最近成功核验 " + QuotaPresentation.time(date) }
-        if let date = snapshot?.observedAt { return "上次缓存 " + QuotaPresentation.time(date) + "（本次尚未核验）" }
-        return "尚无成功核验记录"
+        if let date = lastSuccessfulAt { return L10n.t("最近成功核验 ", en: "Last verified at ") + QuotaPresentation.time(date) }
+        if let date = snapshot?.observedAt { return L10n.t("上次缓存 ", en: "Cached at ") + QuotaPresentation.time(date) + L10n.t("（本次尚未核验）", en: " (unverified this session)") }
+        return L10n.t("尚无成功核验记录", en: "No successful checks yet")
     }
 
     func start() {
@@ -614,8 +783,8 @@ final class AppState: ObservableObject {
         let home = codexHome ?? CodexClient.primaryHome()
         let monitor = ClientLogMonitor(root: home.appendingPathComponent("sessions")) { [weak self] date in
             Task { @MainActor in
-                guard let self else { return }
-                self.lastClientChange = date
+                guard let self, self.started, !self.paused else { return }
+                if date > (self.lastClientChange ?? .distantPast) { self.lastClientChange = date }
                 if self.preferences.refreshMode == .followClient { self.scheduleRefresh(reason: "客户端额度变化", delay: self.recovery.mergeDelay) }
             }
         }
@@ -629,6 +798,7 @@ final class AppState: ObservableObject {
             additionalAccountIDs = (defaults.stringArray(forKey: "additional-account-ids.v1") ?? []).filter { UUID(uuidString: $0) != nil }
             for id in additionalAccountIDs { loadAdditionalAccount(id) }
             dualClient.detectRunningAccount(force: true)
+            antigravity.start()
         }
     }
 
@@ -648,7 +818,7 @@ final class AppState: ObservableObject {
             // this connection alive; invalidate its in-flight data and revalidate
             // on the same connection instead of restarting initialization forever.
             accountEpoch += 1
-            clearAccount(); lastFailure = nil; retryAttempt = 0; cancelRetry()
+            clearAccount(preserveTideHistory: true); lastFailure = nil; retryAttempt = 0; cancelRetry()
             resetTimer?.invalidate(); resetTimer = nil
             scheduledRefresh?.cancel(); scheduledRefresh = nil
             if isRefreshing { queuedReason = "登录状态变化" }
@@ -683,7 +853,10 @@ final class AppState: ObservableObject {
     }
 
     func panelOpened() {
-        if codexHome == nil && !paused { dualClient.detectRunningAccount() }
+        if codexHome == nil && !paused {
+            dualClient.detectRunningAccount()
+            antigravity.panelOpened()
+        }
         secondAccount?.panelOpened()
         for account in additionalAccounts.values { account.panelOpened() }
         guard !isRefreshing, lastFailure?.canRetry != false, nextRetryAt == nil else { return }
@@ -694,6 +867,7 @@ final class AppState: ObservableObject {
         if !visible && codexHome == nil { restoreActiveAccountView() }
         guard panelVisible != visible else { return }
         panelVisible = visible
+        if codexHome == nil { antigravity.setPanelVisible(visible) }
         secondAccount?.setPanelVisible(visible)
         for account in additionalAccounts.values { account.setPanelVisible(visible) }
         configurePolling()
@@ -726,7 +900,7 @@ final class AppState: ObservableObject {
             // A different CLI/desktop process may have switched accounts. Do not
             // retry against the old app-server's in-memory authentication.
             invalidateConnection()
-            clearAccount()
+            clearAccount(preserveTideHistory: true)
             authRecoveryAfter = nil
         }
         scheduledRefresh?.cancel(); scheduledRefresh = nil
@@ -768,6 +942,7 @@ final class AppState: ObservableObject {
                 }
                 if snapshot?.accountScope != result.accountScope { tokenActivity = nil; activityUpdatedAt = nil; activityError = nil; activityAttemptAt = nil }
                 recordQuotaObservation(result)
+                recordVerifiedQuotaDrop(result)
                 snapshot = result; verified = true; lastFailure = nil; authRecoveryAfter = nil; lastSuccessfulAt = result.observedAt; now = Date()
                 if codexHome != nil { loginMessage = "账号已核验。" }
                 updateReminderData()
@@ -857,13 +1032,19 @@ final class AppState: ObservableObject {
         retryTask?.cancel(); retryTask = nil; nextRetryAt = nil
     }
 
-    private func clearAccount() {
+    private func clearAccount(preserveTideHistory: Bool = false) {
         activityAttemptAt = nil
-        tideHistory = TideQuotaHistory()
+        if !preserveTideHistory {
+            tideHistory.reset()
+            previousVerifiedQuota = nil
+            lastQuotaDropAt = nil
+        }
         verified = false; snapshot = nil; tokenActivity = nil; activityUpdatedAt = nil; activityError = nil; lastSuccessfulAt = nil
         defaults.removeObject(forKey: "quota-cache.v1")
         updateReminderData()
-        creditCheckTimer?.invalidate(); creditCheckTimer = nil
+        if codexHome != nil || reminders.scope == .activeOnly {
+            creditCheckTimer?.invalidate(); creditCheckTimer = nil
+        }
     }
 
     private func invalidateConnection() {
@@ -885,7 +1066,13 @@ final class AppState: ObservableObject {
         clockTimer?.invalidate()
         guard !paused else { clockTimer = nil; return }
         clockTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.now = Date(); self?.onDisplayChange?() }
+            Task { @MainActor in
+                guard let self else { return }
+                let date = Date()
+                self.now = date
+                if self.codexHome == nil { self.antigravity.tick(now: date) }
+                self.onDisplayChange?()
+            }
         }
     }
 
@@ -917,14 +1104,18 @@ final class AppState: ObservableObject {
         // Only opt-in reminder users gain periodic checks for cards used elsewhere.
         // Also validate shortly before an upcoming scheduled reminder/expiry.
         let now = Date()
-        let boundaries = reminderAccount?.snapshot?.resetCredits?.availableDetails.compactMap(\.expiryDate).flatMap {
+        let boundaries = creditReminderAccounts.flatMap {
+            $0.snapshot?.resetCredits?.availableDetails.compactMap(\.expiryDate) ?? []
+        }.flatMap {
             [$0.addingTimeInterval(-86430), $0]
-        }.filter { $0 > now } ?? []
+        }.filter { $0 > now }
         let interval = max(1, min(900, boundaries.min()?.timeIntervalSince(now) ?? 900))
         creditCheckTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.reminderAccount?.refresh(reason: "重置卡状态核验")
+                for account in self.creditReminderAccounts {
+                    account.refresh(reason: "重置卡状态核验")
+                }
                 self.configureCreditCheck()
             }
         }
@@ -934,7 +1125,9 @@ final class AppState: ObservableObject {
         guard !paused else { return }
         secondAccount?.pause(); cancelSignIn()
         for account in additionalAccounts.values { account.pause() }
+        if codexHome == nil { antigravity.pause() }
         paused = true; verified = false; invalidateConnection()
+        scheduleTidePaceExpiry()
         if codexHome == nil { dualClient.stopDesktopDetection() }
         updateReminderData()
         creditCheckTimer?.invalidate(); creditCheckTimer = nil
@@ -944,18 +1137,24 @@ final class AppState: ObservableObject {
     func resume() {
         guard paused else { return }
         paused = false; verified = false; now = Date()
+        scheduleTidePaceExpiry()
         secondAccount?.resume()
         for account in additionalAccounts.values { account.resume() }
+        if codexHome == nil { antigravity.resume() }
         configureClock(); configurePolling(); scheduleRefresh(reason: "唤醒核验", delay: recovery.wakeDelay)
         if codexHome == nil { dualClient.detectRunningAccount(force: true) }
         onDisplayChange?()
     }
     func stop() async {
-        if codexHome == nil { dualClient.stopDesktopDetection() }
+        if codexHome == nil {
+            dualClient.stopDesktopDetection()
+            await antigravity.stop()
+        }
         cancelSignIn()
         if let secondAccount { await secondAccount.stop() }
         for account in additionalAccounts.values { await account.stop() }
         paused = true; invalidateConnection()
+        scheduleTidePaceExpiry()
         watcher?.stop(); watcher = nil; watchingClient = false
         connectivity?.stop(); connectivity = nil
         clockTimer?.invalidate(); clockTimer = nil; pollTimer?.invalidate(); pollTimer = nil

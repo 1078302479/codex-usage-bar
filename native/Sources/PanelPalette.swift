@@ -32,6 +32,6 @@ enum PanelPalette {
     static func remainingQuotaColor(_ remaining: Double) -> NSColor {
         if remaining <= 20 { return lowQuotaColor }
         if remaining <= 50 { return warningColor }
-        return highQuotaColor
+        return .systemGreen
     }
 }

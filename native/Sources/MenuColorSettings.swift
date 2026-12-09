@@ -9,7 +9,7 @@ struct MenuColorRulesView: View {
     var body: some View {
         Section(title) {
             if rules.isEmpty {
-                Text("默认配色与账号列表一致。剩余 20% 及以下为红色，超过 20% 至 50% 为琥珀色，超过 50% 为绿色。")
+                Text("文字样式的默认配色为 20% 及以下红色、超过 20% 至 50% 琥珀色、超过 50% 绿色。调整颜色阈值后，正好等于阈值时使用较高一档的颜色。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             ForEach($rules) { $rule in
@@ -41,7 +41,7 @@ struct MenuColorRulesView: View {
                 Spacer()
                 if !rules.isEmpty { Button("恢复默认") { rules = [] } }
             }
-            Text("按真实剩余比例匹配，包含两端。重叠时优先使用上方规则，未命中时使用三档默认配色。")
+            Text("按实际剩余比例匹配，包含两端。重叠时优先使用靠上的区间，未命中时使用文字样式的阈值配色。启用 Antigravity 后，文字样式沿用同一套规则。")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

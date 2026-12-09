@@ -31,6 +31,7 @@ import AppKit
         }
         precondition(MenuBarRenderer.percentageColors(snapshot: snap, preferences: p, verified: true, now: now) == [medium, medium])
         precondition(MenuBarRenderer.percentageColor(remaining: 58, rules: [PercentageColorRule(lower: 0, upper: 20)]) == high)
+        precondition(high == .systemGreen)
         precondition(MenuBarRenderer.percentageColors(snapshot: snap, preferences: p, verified: true, now: now.addingTimeInterval(3601)).isEmpty)
         p.isStacked = true; p.showIcon = false
         let defaultRows = MenuBarRenderer.stackedColors(snapshot: snap, preferences: p, verified: true, now: now)
@@ -65,6 +66,66 @@ import AppKit
         p.panelCompact = true; p.panelFitsScreen = true
         let orbitPreferences = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(p))
         precondition(orbitPreferences.panelCompact == true && orbitPreferences.panelFitsScreen == true)
+        try testMiniBottles(now: now)
+        testShareCard(now: now)
         print("PASS: menu color boundaries, overlap priority, percent-only styling, independent identical values, unknown/expired quotas, stacked/no-icon colors, persistence and legacy defaults")
+    }
+
+    @MainActor
+    private static func testMiniBottles(now: Date) throws {
+        let suite = "MenuColorTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let account = AppState(defaults: defaults)
+        account.now = now
+        account.verified = true
+        let reset = now.addingTimeInterval(3600).timeIntervalSince1970
+        let short = QuotaWindow(usedPercent: 22, windowDurationMins: 300, resetsAt: reset)
+        let long = QuotaWindow(usedPercent: 36, windowDurationMins: 10080, resetsAt: reset)
+        let bucket = QuotaBucket(limitId: "codex", limitName: nil, primary: short, secondary: long, planType: nil,
+                                 spendControlReached: nil, rateLimitReachedType: nil)
+        account.snapshot = QuotaSnapshot(observedAt: now, accountScope: "test", accountLabel: "Test",
+                                         planType: "plus", buckets: [bucket])
+        var preferences = Preferences()
+        preferences.tideMenuStyle = .bottles
+        preferences.tideLiquidPalette = .custom
+        preferences.customWaveHex = "01AB23"
+        preferences.customTideHex = "AB2345"
+        let decoded = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(preferences))
+        precondition(decoded == preferences && decoded.menuStyle == .bottles)
+        let picture = TideMenuPicture.make(account: account, preferences: decoded)
+        precondition(picture.text == "78/64")
+        let image = picture.image(dark: false)
+        precondition(image.size.width > 20 && image.size.height == 22 && image.tiffRepresentation?.isEmpty == false)
+        let accents = picture.accents.colors(dark: false)
+        precondition(accents.wave.usingColorSpace(.sRGB)!.greenComponent > 0.65)
+        preferences.showSecondary = false
+        precondition(TideMenuPicture.make(account: account, preferences: preferences).text == "78%")
+        account.verified = false
+        precondition(TideMenuPicture.make(account: account, preferences: preferences).text == "--")
+        print("PASS: Mini Bottles quota text, artwork, custom accents and preference persistence")
+    }
+
+    @MainActor
+    private static func testShareCard(now: Date) {
+        let activity = TokenActivity(
+            summary: .init(lifetimeTokens: 120_000_000, peakDailyTokens: 15_000_000,
+                           longestRunningTurnSec: 4500, currentStreakDays: 7, longestStreakDays: 12),
+            dailyUsageBuckets: [.init(startDate: TokenActivity.dayKey(now), tokens: 15_000_000)]
+        )
+        for (ratio, width, height) in [(TideShareRatio.landscape16x9, 1120, 630), (.portrait4x5, 840, 1050)] {
+            for dark in [false, true] {
+                let image = TideShareCardRenderer.render(activity: activity, now: now, ratio: ratio, dark: dark,
+                                                         heatmapTheme: .lava, waveColor: .systemOrange, tideColor: .systemIndigo)
+                precondition(image.size == NSSize(width: width, height: height))
+                guard let png = TideShareCardRenderer.pngData(from: image), !png.isEmpty,
+                      let bitmap = NSBitmapImageRep(data: png) else {
+                    preconditionFailure("Tide report must encode a valid PNG")
+                }
+                precondition(bitmap.pixelsWide == width && bitmap.pixelsHigh == height)
+                precondition(bitmap.colorAt(x: 0, y: 0)?.alphaComponent == 1)
+            }
+        }
+        print("PASS: Tide share cards encode both exact PNG sizes in light and dark mode")
     }
 }

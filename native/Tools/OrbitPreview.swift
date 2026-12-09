@@ -15,8 +15,9 @@ private enum OrbitFixtures {
     static func snapshot(secondary: Bool, free: Bool = false, mode: String = "正常") -> QuotaSnapshot {
         let now = Date()
         let low = mode == "低额度"
-        let credits: [ResetCredit] = (0..<(secondary ? 1 : 3)).map { index -> ResetCredit in
-            let days = Double(19 + index * 14)
+        let twoTickets = mode == "两张重置卡"
+        let credits: [ResetCredit] = (0..<(secondary ? 1 : twoTickets ? 2 : 3)).map { index -> ResetCredit in
+            let days = Double(twoTickets ? 6 + index * 11 : 19 + index * 14)
             let interval: TimeInterval = (mode == "到期预警" || low) && index == 0 ? 173700 : days * 86400 + 64800
             let expiry = now.addingTimeInterval(interval).timeIntervalSince1970
             return ResetCredit(id: "preview-\(secondary)-\(index)", resetType: "codexRateLimits", status: "available", grantedAt: nil,
@@ -33,9 +34,12 @@ private enum OrbitFixtures {
             accountEmail: secondary ? "alex.wang@outlook.example" : "lin.chen@example.com",
             resetCredits: mode == "未知重置卡" ? nil : ResetCreditSummary(availableCount: free ? 0 : credits.count, credits: free ? [] : credits))
     }
-    static func activity() -> TokenActivity {
+    static func activity(twoTickets: Bool = false) -> TokenActivity {
         let days = TokenActivity.heatmapDays()
-        return TokenActivity(summary: .init(lifetimeTokens: 450_000_000, peakDailyTokens: 120_000_000, longestRunningTurnSec: 1779, currentStreakDays: 2, longestStreakDays: 5),
+        let summary: TokenActivity.Summary = twoTickets
+            ? .init(lifetimeTokens: 3_080_000_000, peakDailyTokens: 240_000_000, longestRunningTurnSec: 57_060, currentStreakDays: 1, longestStreakDays: 11)
+            : .init(lifetimeTokens: 450_000_000, peakDailyTokens: 120_000_000, longestRunningTurnSec: 1779, currentStreakDays: 2, longestStreakDays: 5)
+        return TokenActivity(summary: summary,
             dailyUsageBuckets: days.enumerated().compactMap { i, day in
                 guard let date = TokenActivity.date(day), date <= Date() else { return nil }
                 return .init(startDate: day, tokens: i > 127 ? Double((i * 13) % 5) * 28_400_000 : (i % 5 == 0 ? 13_200_000 : 0))
@@ -77,7 +81,7 @@ private final class OrbitPreviewModel: ObservableObject {
             entry.state.now = Date()
             entry.state.recordQuotaObservation(QuotaSnapshot(observedAt: entry.state.now, accountScope: nil,
                 accountLabel: "", planType: nil, buckets: []))
-            if mode != "额度观察中", let snapshot = entry.state.snapshot, let bucket = snapshot.buckets.first,
+            if mode != "额度观察中", mode != "两张重置卡", let snapshot = entry.state.snapshot, let bucket = snapshot.buckets.first,
                let window = bucket.primary, let used = window.usedPercent {
                 let offsets = Array(stride(from: 11_940, through: 1_801, by: -1_500)) + Array(stride(from: 1800, through: 0, by: -300))
                 for offset in offsets {
@@ -93,7 +97,7 @@ private final class OrbitPreviewModel: ObservableObject {
                         planType: snapshot.planType, buckets: [historical]))
                 }
             }
-            entry.state.tokenActivity = OrbitFixtures.activity()
+            entry.state.tokenActivity = OrbitFixtures.activity(twoTickets: mode == "两张重置卡")
             entry.state.activityUpdatedAt = Date()
         }
         if mode != "未登录" { _ = state.dualClient.confirmProfile(scope: "preview-primary") }
@@ -118,7 +122,7 @@ private struct OrbitPreviewShell: View {
                     Text("主弹窗").tag(false); Text("设置页面").tag(true)
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 165)
                 Picker("数据状态", selection: $model.mode) {
-                    ForEach(["正常", "额度观察中", "低额度", "到期预警", "过期数据", "重置待确认", "未知重置卡", "未登录"], id: \.self) { Text($0).tag($0) }
+                    ForEach(["正常", "两张重置卡", "额度观察中", "低额度", "到期预警", "过期数据", "重置待确认", "未知重置卡", "未登录"], id: \.self) { Text($0).tag($0) }
                 }.labelsHidden().frame(width: 170)
                 Toggle("备用 Free", isOn: $model.free).font(.system(size: 11))
                 Picker("外观", selection: Binding(get: { state.preferences.appearance }, set: { state.preferences.appearance = $0 })) {
@@ -157,7 +161,8 @@ private struct OrbitPreviewApplication {
         if let flag = args.firstIndex(of: "--capture"), args.count > flag + 1 {
             let directory = URL(fileURLWithPath: args[flag + 1])
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let stages: [(String, SettingsTab?)] = [("panel", nil), ("panel-observing", nil), ("panel-dark", nil), ("panel-dark-normal", nil),
+            let stages: [(String, SettingsTab?)] = [("panel", nil), ("panel-two-tickets", nil), ("panel-two-tickets-dark", nil),
+                ("panel-observing", nil), ("panel-dark", nil), ("panel-dark-normal", nil),
                 ("account-menu", nil), ("account-menu-dark", nil)] + SettingsTab.allCases.map { ($0.rawValue, Optional($0)) }
             @MainActor func capture(_ index: Int) {
                 guard index < stages.count else { model.cleanup(); app.terminate(nil); return }
@@ -165,7 +170,11 @@ private struct OrbitPreviewApplication {
                 let dark = name.hasSuffix("-dark") || name == "panel-dark-normal"
                 let menu = name.hasPrefix("account-menu")
                 model.state.preferences.appearance = dark ? .dark : .light
-                model.mode = name == "panel-observing" ? "额度观察中" : name == "panel-dark" || menu ? "低额度" : "正常"
+                if name.hasPrefix("panel-two-tickets") {
+                    model.mode = "两张重置卡"
+                } else {
+                    model.mode = name == "panel-observing" ? "额度观察中" : name == "panel-dark" || menu ? "低额度" : "正常"
+                }
                 model.state.selectedAccountID = "primary"
                 model.state.accountPickerPresented = menu
                 model.showingSettings = tab != nil

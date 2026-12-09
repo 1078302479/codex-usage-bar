@@ -67,6 +67,8 @@ private actor CardFixtureClient: QuotaClient {
         return (ResetCreditReminderController(defaults: defaults, center: center, clock: { instant }), defaults, suite)
     }
     @MainActor static func main() async throws {
+        AppLocalization.apply(timeZone: .beijing, language: .zhHans)
+        defer { AppLocalization.apply(timeZone: .system, language: .system) }
         check(ResetCreditSummary.compactRemainingLabel(until: instant, now: instant) == "已到期，待核验", "Expired cards never show positive time")
         check(ResetCreditSummary.compactRemainingLabel(until: instant.addingTimeInterval(1), now: instant) == "约 1 分钟", "Subminute countdown is explicit")
         check(ResetCreditSummary.compactRemainingLabel(until: instant.addingTimeInterval(13 * 86400 + 18 * 3600), now: instant) == "约 13 天 18 小时", "Compact time retains days and hours")
@@ -81,9 +83,150 @@ private actor CardFixtureClient: QuotaClient {
         await permissionAndOptIn()
         await persistenceAndCancellation()
         await failureAndRace()
-        await stateIntegration()
         await lowQuotaNotifications()
+        await quotaRecoveryNotifications()
+        await antigravityRecoveryNotifications()
+        await stateIntegration()
+        await allAccountReminderDeduplication()
         print("PASS: reset-credit decoding, eligibility, notifications, deduplication, cancellation and race regressions")
+    }
+
+    @MainActor private static func quotaRecoveryNotifications() async {
+        let center = TestReminderCenter(.unknown)
+        let (_, defaults, suite) = setup(center)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var now = instant
+        let firstReset = instant.addingTimeInterval(300)
+        let nextReset = firstReset.addingTimeInterval(18_000)
+        let weeklyReset = instant.addingTimeInterval(360)
+        func quota(_ remaining: Double, scope: String = "active", reset: Date,
+                   weekly: Double = 10, nextWeeklyReset: Date? = nil) -> QuotaSnapshot {
+            let primary = QuotaWindow(usedPercent: 100 - remaining, windowDurationMins: 300,
+                                      resetsAt: reset.timeIntervalSince1970)
+            let secondary = QuotaWindow(usedPercent: 100 - weekly, windowDurationMins: 10_080,
+                                        resetsAt: nextWeeklyReset?.timeIntervalSince1970)
+            let bucket = QuotaBucket(limitId: "codex", limitName: nil, primary: primary, secondary: secondary,
+                                     planType: "plus", spendControlReached: nil, rateLimitReachedType: nil)
+            return QuotaSnapshot(observedAt: now, accountScope: scope, accountLabel: "Fixture", planType: "plus", buckets: [bucket])
+        }
+        let first = LowQuotaReminderController(defaults: defaults, center: center, clock: { now })
+        check(!first.recoveryEnabled, "Recovery is opt-in")
+        first.activeSnapshot = { quota(10, reset: firstReset, nextWeeklyReset: weeklyReset) }
+        var refreshes = 0
+        first.onNeedsRefresh = { refreshes += 1 }
+        await first.setRecoveryEnabled(true)
+        check(await center.permissionRequests == 1 && refreshes == 1, "Recovery opt-in requests permission and validation")
+        first.check(); await first.flush()
+        check(await center.lowQuotaAdded.isEmpty, "A low observation alone is silent with only recovery enabled")
+
+        let restarted = LowQuotaReminderController(defaults: defaults, center: center, clock: { now })
+        check(restarted.recoveryEnabled && !restarted.enabled, "Recovery setting persists independently")
+        var snapshot: QuotaSnapshot? = quota(100, scope: "other", reset: nextReset)
+        restarted.activeSnapshot = { snapshot }
+        restarted.check(); await restarted.flush()
+        check(await center.lowQuotaAdded.isEmpty, "Recovery never crosses account scopes")
+        snapshot = quota(100, reset: firstReset.addingTimeInterval(60))
+        restarted.check(); await restarted.flush()
+        check(await center.lowQuotaAdded.isEmpty, "A reset timestamp shift of exactly 60s is not a new cycle")
+
+        now = firstReset
+        snapshot = quota(11, reset: nextReset)
+        await center.configure(fail: true)
+        restarted.check(); await restarted.flush()
+        check(await center.lowQuotaAdded.isEmpty, "Failed delivery stays eligible for retry")
+        await center.configure()
+        restarted.check(); restarted.check(); await restarted.flush()
+        let recovered = await center.lowQuotaAdded
+        check(recovered.count == 1 && recovered[0].title == "5h 额度已重置"
+              && recovered[0].identifier.hasPrefix("usagebar.quota-recovered.")
+              && recovered[0].body.contains("11%") && recovered[0].resetsAt == nextReset,
+              "A new cycle above the threshold sends exactly one recovery after restart")
+
+        now = weeklyReset
+        snapshot = quota(100, reset: nextReset, weekly: 49)
+        restarted.check(); await restarted.flush()
+        check(await center.lowQuotaAdded == recovered, "Fallback requires at least 50% remaining")
+        snapshot = quota(100, reset: nextReset, weekly: 50)
+        restarted.check(); await restarted.flush()
+        let both = await center.lowQuotaAdded
+        check(both.count == 2 && both[1].title == "7d 额度已重置" && both[1].resetsAt == now.addingTimeInterval(3600),
+              "After the reset boundary, a missing next date uses the fallback expiry")
+        let afterDelivery = LowQuotaReminderController(defaults: defaults, center: center, clock: { now })
+        afterDelivery.activeSnapshot = { snapshot }
+        afterDelivery.check(); await afterDelivery.flush()
+        check(await center.lowQuotaAdded == both, "Repeated observation after restart cannot resend a completed recovery")
+
+        now = nextReset.addingTimeInterval(-1)
+        snapshot = quota(10, reset: nextReset)
+        afterDelivery.check(); await afterDelivery.flush()
+        now = nextReset.addingTimeInterval(48 * 3600)
+        snapshot = quota(100, reset: now.addingTimeInterval(300))
+        afterDelivery.check(); await afterDelivery.flush()
+        check(await center.lowQuotaAdded == both, "Tracking expires at 48 hours past the recorded reset")
+        print("PASS: Codex recovery permission, persistence, new cycle, fallback, retry and expiry")
+    }
+
+    @MainActor private static func antigravityRecoveryNotifications() async {
+        let center = TestReminderCenter()
+        let (_, defaults, suite) = setup(center)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let firstReset = instant.addingTimeInterval(300)
+        var now = instant
+        func quota(_ remaining: Double, reset: Date, disabled: Bool = false) -> AntigravitySnapshot {
+            let primary = QuotaWindow(usedPercent: 100 - remaining, windowDurationMins: 300,
+                                      resetsAt: reset.timeIntervalSince1970)
+            let secondary = QuotaWindow(usedPercent: 40, windowDurationMins: 10_080,
+                                        resetsAt: instant.addingTimeInterval(604_800).timeIntervalSince1970)
+            let group = AntigravityQuotaGroup(id: "gemini", name: "Gemini", shortTag: "Gem", modelsDescription: "",
+                                              primary: primary, secondary: secondary, disabled: disabled)
+            return AntigravitySnapshot(observedAt: now, source: .statusline, accountScope: "ag-active",
+                                       accountLabel: "Fixture", accountEmail: nil, planTier: nil, groups: [group])
+        }
+        let controller = LowQuotaReminderController(defaults: defaults, center: center, clock: { now })
+        var snapshot = quota(5, reset: firstReset, disabled: true)
+        controller.activeAntigravitySnapshot = { snapshot }
+        await controller.setRecoveryEnabled(true)
+        controller.check(); await controller.flush()
+        snapshot = quota(40, reset: firstReset.addingTimeInterval(61))
+        controller.check(); await controller.flush()
+        check(await center.lowQuotaAdded.isEmpty, "Disabled model groups do not enter tracking")
+        snapshot = quota(5, reset: firstReset)
+        controller.check(); await controller.flush()
+        now = firstReset
+        controller.check(); await controller.flush()
+        check(await center.lowQuotaAdded.isEmpty, "An elapsed window on a pre-reset snapshot does not imply recovery")
+        let nextReset = now.addingTimeInterval(18_000)
+        snapshot = quota(81, reset: nextReset)
+        controller.check(); await controller.flush()
+        controller.check(); await controller.flush()
+        let recovered = await center.lowQuotaAdded
+        check(recovered.count == 1 && recovered[0].title == "Gemini 额度已重置"
+              && recovered[0].body.contains("60%") && recovered[0].resetsAt == nextReset,
+              "Antigravity reports the enabled group's minimum remaining and earliest reset, once")
+        print("PASS: Antigravity model group recovery")
+    }
+
+    @MainActor private static func allAccountReminderDeduplication() async {
+        let center = TestReminderCenter()
+        let (controller, defaults, suite) = setup(center)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        check(controller.scope == .activeOnly, "Existing installs default to active-only reminders")
+        controller.setScope(.allAccounts)
+        await controller.setEnabled(true)
+        let primary = snapshot([credit()])
+        let backup = snapshot([credit()], scope: "account-b")
+        let unverified = snapshot([credit()], scope: "unverified")
+        let stale = snapshot([credit()], scope: "stale", at: instant.addingTimeInterval(-301))
+        controller.update(entries: [(primary, true), (backup, true), (primary, true), (unverified, false), (stale, true)])
+        await controller.flush()
+        let expected: [ResetCreditReminder] = [primary, backup].flatMap {
+            ResetCreditReminder.plan(snapshot: $0, verified: true, now: instant)
+        }
+        check(await center.added == expected, "Each distinct verified account schedules once in input order")
+        check(controller.scheduledCount == 2 && controller.message.contains("已安排 2 条"), "Status summarizes both accounts")
+        let restarted = ResetCreditReminderController(defaults: defaults, center: center, clock: { instant })
+        check(restarted.scope == .allAccounts, "Scope survives a restart")
+        print("PASS: all-account deduplication, verification and scope persistence")
     }
 
     @MainActor private static func lowQuotaNotifications() async {
@@ -346,6 +489,20 @@ private actor CardFixtureClient: QuotaClient {
         main.dualClient.acceptDetectedAccount(false)
         main.syncActiveReminders(force: true); await main.reminders.flush()
         check(await center.pendingIDs() == aIDs, "Switching back restores A scheduling")
+        main.reminders.setScope(.allAccounts)
+        await main.reminders.flush()
+        check(await center.pendingIDs() == aIDs.union(bIDs), "All-account scope schedules both monitored accounts")
+        second.verified = false
+        second.onReminderDataChange?()
+        await main.reminders.flush()
+        check(await center.pendingIDs() == aIDs, "Backup verification changes reconcile pending reminders")
+        second.verified = true
+        second.onReminderDataChange?()
+        await main.reminders.flush()
+        check(await center.pendingIDs() == aIDs.union(bIDs), "Reverified backup restores its reminder")
+        main.reminders.setScope(.activeOnly)
+        await main.reminders.flush()
+        check(await center.pendingIDs() == aIDs, "Active-only scope cancels the backup reminder")
         print("PASS: A/B primary reminder routing, backup-view isolation and obsolete notification cancellation")
         print("PASS: opt-in triggers account validation; initialization, sleep/wake and normal-quit integration")
     }

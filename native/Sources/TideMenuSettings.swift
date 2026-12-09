@@ -13,7 +13,7 @@ struct TideMenuSettings: View {
     }
 
     private var preferences: Preferences { owner.preferences }
-    private let styles: [TideMenuStyle] = [.ring, .stack, .bars, .mini]
+    private let styles: [TideMenuStyle] = [.ring, .bottles, .stack, .bars, .mini]
 
     var body: some View {
         ScrollView {
@@ -26,6 +26,80 @@ struct TideMenuSettings: View {
                     .background(LinearGradient(colors: [TidePalette.color(0xFFD9C7), TidePalette.color(0xD9D2FF), TidePalette.color(0xBFE6FF)],
                                                startPoint: .topLeading, endPoint: .bottomTrailing),
                                 in: RoundedRectangle(cornerRadius: 14))
+                if preferences.isAntigravityEnabled {
+                    heading("双平台菜单栏策略").padding(.top, 10)
+                    HStack(spacing: 8) {
+                        ForEach(DualMenuBarMode.allCases) { mode in
+                            let selected = preferences.effectiveDualMenuBarMode == mode
+                            Button {
+                                owner.preferences.effectiveDualMenuBarMode = mode
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(mode == .dual ? mode.title + "（推荐）" : mode.title)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(TidePalette.ink)
+                                    Text(mode.subtitle)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(TidePalette.secondary)
+                                        .lineLimit(2)
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(selected ? TidePalette.card : TidePalette.settingsSurface, in: RoundedRectangle(cornerRadius: 11))
+                                .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(selected ? TidePalette.indigo : TidePalette.line, lineWidth: 1.5) }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    VStack(spacing: 0) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Antigravity 菜单栏固定模型组").font(.system(size: 12.5, weight: .medium))
+                                Text("浏览其他模型组不会改变菜单栏固定来源").font(.system(size: 10.5)).foregroundStyle(TidePalette.secondary)
+                            }
+                            Spacer()
+                            Picker("", selection: Binding(
+                                get: { preferences.effectiveAntigravityPinnedGroup },
+                                set: { owner.preferences.effectiveAntigravityPinnedGroup = $0 }
+                            )) {
+                                let groups = owner.antigravity.groups
+                                if groups.isEmpty {
+                                    Text("Gemini").tag("gemini")
+                                    Text("Claude / GPT").tag("claude")
+                                } else {
+                                    ForEach(groups) { group in
+                                        Text(group.name).tag(group.id)
+                                    }
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 145)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                        if preferences.effectiveDualMenuBarMode == .single {
+                            Divider().overlay(TidePalette.line)
+                            HStack {
+                                Text("单源模式下显示的平台").font(.system(size: 12.5, weight: .medium))
+                                Spacer()
+                                Picker("", selection: Binding(
+                                    get: { preferences.effectiveDualMenuBarSinglePin },
+                                    set: { owner.preferences.effectiveDualMenuBarSinglePin = $0 }
+                                )) {
+                                    ForEach(DualPlatformPin.allCases) { pin in
+                                        Text(pin.title).tag(pin)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                                .labelsHidden()
+                                .frame(width: 170)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 9)
+                        }
+                    }
+                    .background(TidePalette.settingsSurface, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(TidePalette.line) }
+                }
                 heading("样式").padding(.top, 10)
                 HStack(spacing: 10) {
                     ForEach(styles) { style in
@@ -110,7 +184,9 @@ struct TideMenuSettings: View {
 
     @ViewBuilder private func glyph(_ style: TideMenuStyle, dark: Bool, sample: Bool) -> some View {
         let account = owner.menuBarAccount
-        if style == .stack {
+        if !sample, let dual = DualTideMenuPicture.make(owner: owner, preferences: preferences, style: style) {
+            Image(nsImage: dual.image(dark: dark)).fixedSize()
+        } else if style == .stack {
             if sample {
                 HStack(spacing: 5) {
                     Image(systemName: "terminal").font(.system(size: 12, weight: .semibold))
@@ -135,8 +211,8 @@ struct TideMenuSettings: View {
             }
         } else {
             let picture = sample
-                ? TideMenuPicture(style: style, short: 49, long: 33, text: style == .bars ? "49/33" : "33%", prefix: "", suffix: "", showIcon: true,
-                                  low: 20, high: 50, stale: false)
+                ? TideMenuPicture(style: style, short: 49, long: 33, text: (style == .bars || style == .bottles) ? "49/33" : "33%", prefix: "", suffix: "", showIcon: true,
+                                  low: 20, high: 50, stale: false, accents: TideLiquidAccents(preferences: preferences))
                 : TideMenuPicture.make(account: account, preferences: preferences, style: style)
             Image(nsImage: picture.image(dark: dark)).fixedSize()
         }

@@ -180,7 +180,8 @@ private actor TestQuotaClient: QuotaClient {
         defer { defaults.removePersistentDomain(forName: suite) }
         state.refresh(reason: "启动核验")
         try await eventually("first failure") { !state.isRefreshing && state.lastFailure == .networkUnavailable }
-        require(state.nextRetryAt != nil && state.statusDetail.contains("下次自动重试"), "Retry must be visible")
+        let retryLabel = L10n.t("下次自动重试", en: "Next automatic retry")
+        require(state.nextRetryAt != nil && state.statusDetail.contains(retryLabel), "Retry must be visible")
         for _ in 0..<100 { state.scheduleRefresh(reason: "客户端额度变化", delay: 0); state.refresh(reason: "定时核验"); state.panelOpened() }
         require(await client.calls == 1, "Events must not bypass backoff")
         try await eventually("second failure") { !state.isRefreshing && state.lastFailure == .timeout }
@@ -348,7 +349,8 @@ private actor TestQuotaClient: QuotaClient {
         let (state, defaults, suite) = makeState(client)
         defer { defaults.removePersistentDomain(forName: suite) }
         state.snapshot = snapshot(age: 600)
-        require(state.updateStatus == .waiting && state.timestampLabel.contains("本次尚未核验"), "Cache is not a successful validation")
+        let unverified = L10n.t("本次尚未核验", en: "unverified this session")
+        require(state.updateStatus == .waiting && state.timestampLabel.contains(unverified), "Cache is not a successful validation")
         state.verified = true
         require(state.updateStatus == .stale, "Old verified data has an explicit stale state")
         state.snapshot = snapshot(reset: -1)
