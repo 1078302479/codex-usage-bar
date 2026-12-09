@@ -159,43 +159,56 @@ struct TideWindowTank: View {
     private func fluid(fraction: Double, colors: (surface: Color, bottom: Color), time: Double,
                        showBubbles: Bool, lowAlert: Bool) -> some View {
         Canvas { context, size in
-            let level = size.height * (1 - fraction)
-            let amplitude: CGFloat = lowAlert || pace == .low ? 1.7 : pace == .surging ? 5 : 3
-            let speed: Double = lowAlert || pace == .low ? 1.1 : pace == .surging ? 4.2 : 2
-            let phase = (time.truncatingRemainder(dividingBy: 2 * .pi / speed)) * speed
-            let back = wavePath(size: size, level: level - 3, amplitude: amplitude * 0.8, phase: -phase + .pi)
-            let front = wavePath(size: size, level: level, amplitude: amplitude, phase: phase)
-            let backAlpha: Double = skin == .glass ? 0.28 : 0.34
-            let frontAlpha: Double = skin == .glass ? 0.68 : 0.86
-            context.fill(back, with: .color(colors.surface.opacity(backAlpha)))
-            context.fill(front, with: .linearGradient(Gradient(colors: [colors.surface.opacity(frontAlpha), colors.bottom.opacity(frontAlpha)]),
-                         startPoint: CGPoint(x: 0, y: level), endPoint: CGPoint(x: 0, y: size.height)))
-            if showBubbles {
-                var bubbles = context
-                bubbles.clip(to: front)
-                for index in 0..<6 {
-                    let offset = Double(index)
-                    let progress = (time * (0.19 + offset * 0.012) + offset * 0.31).truncatingRemainder(dividingBy: 1)
-                    let x = size.width * (offset + 1) / 7 + sin(phase + offset) * 3
-                    let y = size.height - progress * (size.height - level)
-                    let diameter = CGFloat(2 + index % 3)
-                    let bubble = Path(ellipseIn: CGRect(x: x, y: y, width: diameter, height: diameter))
-                    bubbles.fill(bubble, with: .color(.white.opacity(0.34 * sin(progress * .pi))))
-                }
+            drawFluid(into: &context, size: size, fraction: fraction, colors: colors,
+                      time: time, showBubbles: showBubbles, lowAlert: lowAlert)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func drawFluid(into context: inout GraphicsContext, size: CGSize, fraction: Double,
+                           colors: (surface: Color, bottom: Color), time: Double,
+                           showBubbles: Bool, lowAlert: Bool) {
+        let level: CGFloat = size.height * CGFloat(1 - fraction)
+        let amplitude: CGFloat = lowAlert || pace == .low ? 1.7 : (pace == .surging ? 5 : 3)
+        let speed: Double = lowAlert || pace == .low ? 1.1 : (pace == .surging ? 4.2 : 2)
+        let period: Double = 2 * .pi / speed
+        let phase: Double = time.truncatingRemainder(dividingBy: period) * speed
+        let back = wavePath(size: size, level: level - 3, amplitude: amplitude * 0.8, phase: -phase + .pi)
+        let front = wavePath(size: size, level: level, amplitude: amplitude, phase: phase)
+        let backAlpha: Double = skin == .glass ? 0.28 : 0.34
+        let frontAlpha: Double = skin == .glass ? 0.68 : 0.86
+        context.fill(back, with: .color(colors.surface.opacity(backAlpha)))
+        let gradient = Gradient(colors: [colors.surface.opacity(frontAlpha), colors.bottom.opacity(frontAlpha)])
+        context.fill(front, with: .linearGradient(gradient,
+                                                  startPoint: CGPoint(x: 0, y: level),
+                                                  endPoint: CGPoint(x: 0, y: size.height)))
+        if showBubbles {
+            var bubbles = context
+            bubbles.clip(to: front)
+            let liquidHeight: CGFloat = size.height - level
+            for index in 0..<6 {
+                let offset = Double(index)
+                let progress = (time * (0.19 + offset * 0.012) + offset * 0.31).truncatingRemainder(dividingBy: 1)
+                let x: CGFloat = size.width * CGFloat(offset + 1) / 7 + CGFloat(sin(phase + offset) * 3)
+                let y: CGFloat = size.height - CGFloat(progress) * liquidHeight
+                let diameter = CGFloat(2 + index % 3)
+                let bubble = Path(ellipseIn: CGRect(x: x, y: y, width: diameter, height: diameter))
+                bubbles.fill(bubble, with: .color(.white.opacity(0.34 * sin(progress * .pi))))
             }
-        }.allowsHitTesting(false)
+        }
     }
 
     private func wavePath(size: CGSize, level: CGFloat, amplitude: CGFloat, phase: Double) -> Path {
         Path { path in
             for index in 0...48 {
                 let position = Double(index) / 48
-                let x = size.width * position
-                var y = level + amplitude * sin(position * 4 * .pi + phase)
+                let x: CGFloat = size.width * CGFloat(position)
+                var y: CGFloat = level + amplitude * CGFloat(sin(position * 4 * .pi + phase))
                 if let hoverLocation = hover.location {
-                    let dx = (x - hoverLocation.x) / 24
-                    let dy = (level - hoverLocation.y) / 42
-                    y -= 4 * exp(-(dx * dx + dy * dy)) * cos(dx * 2.5 - phase)
+                    let dx = Double(x - hoverLocation.x) / 24
+                    let dy = Double(level - hoverLocation.y) / 42
+                    let ripple = 4 * exp(-(dx * dx + dy * dy)) * cos(dx * 2.5 - phase)
+                    y -= CGFloat(ripple)
                 }
                 let point = CGPoint(x: x, y: min(size.height, y))
                 if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
