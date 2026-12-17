@@ -4,6 +4,7 @@ import Foundation
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: root) }
+        try launcherCompatibility(in: root.appendingPathComponent("launcher test's workspace"))
         let a = root.appendingPathComponent("a"), b = root.appendingPathComponent("b")
         for home in [a,b] { try fm.createDirectory(at: home.appendingPathComponent("sessions"), withIntermediateDirectories: true) }
         try Data("original".utf8).write(to: a.appendingPathComponent("sessions/a.jsonl"))
@@ -92,5 +93,41 @@ import Foundation
         print("PASS: authoritative local workspace and empty-list preservation and private atom preservation")
         print("PASS: workspace metadata, host mapping, private-state isolation, backup and idempotence")
         print("PASS: shared history, backed-up secondary files without importing them, unchanged authentication and idempotent setup")
+    }
+
+    @MainActor static func launcherCompatibility(in root: URL) throws {
+        let fm = FileManager.default
+        let primary = root.appendingPathComponent("primary")
+        let home = root.appendingPathComponent("secondary")
+        let launchers = root.appendingPathComponent("launchers")
+        let cli = root.appendingPathComponent("codex")
+        let oldLauncher = launchers.appendingPathComponent("codex-secondary")
+        try fm.createDirectory(at: launchers, withIntermediateDirectories: true)
+        try "#!/bin/sh\nexit 1\n".write(to: oldLauncher, atomically: true, encoding: .utf8)
+        try """
+        #!/bin/sh
+        [ -z "${OPENAI_API_KEY+x}${CODEX_API_KEY+x}${CODEX_ACCESS_TOKEN+x}${CODEX_APP_SERVER_WS_URL+x}" ] || exit 2
+        printf '%s\\n' "$CODEX_HOME" "$@"
+        """.write(to: cli, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+
+        let launcher = try DualClientController.prepareLauncher(cliPath: cli.path, home: home, profileID: "secondary",
+                                                               primary: primary, launcherRoot: launchers)
+        precondition(launcher == oldLauncher, "An existing launcher must be replaced in place")
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = launcher
+        process.arguments = ["app-server", "--stdio"]
+        process.environment = ["CODEX_HOME": primary.path, "OPENAI_API_KEY": "test", "CODEX_API_KEY": "test",
+                               "CODEX_ACCESS_TOKEN": "test", "CODEX_APP_SERVER_WS_URL": "test"]
+        process.standardOutput = output
+        try process.run()
+        let lines = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .split(separator: "\n").map(String.init)
+        process.waitUntilExit()
+        precondition(process.terminationStatus == 0)
+        precondition(lines == [home.path, "-c", "cli_auth_credentials_store=\"file\"",
+                               "-c", "sqlite_home=\"\(primary.path)\"", "app-server", "--stdio"])
+        print("PASS: existing launcher upgraded with supported CLI options and isolated credentials")
     }
 }

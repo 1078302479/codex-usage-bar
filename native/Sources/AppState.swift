@@ -438,7 +438,7 @@ final class AppState: ObservableObject {
     private(set) var panelVisible = false
     var quotaPollInterval: TimeInterval { preferences.refreshMode.interval ?? (panelVisible ? 15 : 60) }
 
-    static var secondAccountHome: URL {
+    nonisolated static var secondAccountHome: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/CodexUsageBar/accounts/secondary", isDirectory: true)
     }

@@ -57,16 +57,25 @@ private actor ProfileClient: QuotaClient {
         precondition(CodexClient.primaryHome(environment: ["CODEX_HOME": AppState.secondAccountHome.path]) == normal, "B desktop environment must not replace primary identity")
         precondition(CodexClient.primaryHome(environment: ["CODEX_HOME": "/fixture/custom"]).path == "/fixture/custom", "Explicit custom primary homes remain supported")
         let fixture = "10 1 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT\n11 10 /Applications/ChatGPT.app/codex app-server -c sqlite_home=/fixture -c cli_auth_credentials_store=file\n22 1 /Applications/ChatGPT.app/codex app-server"
-        precondition(DualClientController.detectSecondary(processList: fixture, desktopPIDs: [10]) == true)
-        precondition(DualClientController.detectSecondary(processList: fixture, desktopPIDs: [22]) == false)
-        precondition(DualClientController.detectSecondary(processList: fixture, desktopPIDs: [10,22]) == nil)
+        func codexHome(_ pid: Int32) throws -> String? {
+            switch pid {
+            case 11: AppState.secondAccountHome.path
+            case 22: nil
+            default: throw CodexFailure.invalidResponse
+            }
+        }
+        precondition(DualClientController.detectBackend(processList: fixture, desktopPIDs: [10], codexHome: codexHome)?.profileID == "secondary")
+        precondition(DualClientController.detectBackend(processList: fixture, desktopPIDs: [22], codexHome: codexHome)?.profileID == "primary")
+        precondition(DualClientController.detectBackend(processList: fixture, desktopPIDs: [10,22], codexHome: codexHome) == nil)
+        precondition(DualClientController.detectBackend(processList: fixture, desktopPIDs: [10], codexHome: { _ in throw CodexFailure.invalidResponse }) == nil)
+        precondition(DualClientController.detectBackend(processList: fixture, desktopPIDs: [10], codexHome: { _ in "/unregistered/secondary" }) == nil)
         precondition(DualClientController.matchAccount(scope: "B", primary: "A", secondary: "B") == true)
         precondition(DualClientController.matchAccount(scope: "A", primary: "A", secondary: "B") == false)
         precondition(DualClientController.matchAccount(scope: "new-login", primary: "A", secondary: "B") == nil)
         precondition(DualClientController.matchAccount(scope: "A", primary: "A", secondary: "A") == nil)
         precondition(DualClientController.matchAccount(scope: nil, primary: "A", secondary: "B") == nil)
-        precondition(DualClientController.detectSecondary(processList: fixture + "\n33 11 /fixture/codex app-server", desktopPIDs: [10]) == true, "Nested tool probes must not override the desktop login")
-        precondition(DualClientController.detectSecondary(processList: fixture + "\n34 10 /fixture/codex --remote app-server-sidecar", desktopPIDs: [10]) == true, "A sibling CLI with an app-server substring is not the desktop backend")
+        precondition(DualClientController.detectBackend(processList: fixture + "\n33 11 /fixture/codex app-server", desktopPIDs: [10], codexHome: codexHome)?.serverPIDs == [11], "Nested tool probes must not override the desktop login")
+        precondition(DualClientController.detectBackend(processList: fixture + "\n34 10 /fixture/codex --remote app-server-sidecar", desktopPIDs: [10], codexHome: codexHome)?.serverPIDs == [11], "A sibling CLI with an app-server substring is not the desktop backend")
         try await deletionConfirmation()
         try await logoutIsolation()
         try await multipleProfiles()
@@ -84,8 +93,8 @@ private actor ProfileClient: QuotaClient {
         controller.profiles = { [("primary", nil, "A"), ("secondary", nil, "B")] }
         let before = "10 1 /fixture/ChatGPT\n11 10 /fixture/codex app-server\n12 11 /fixture/codex app-server"
         let after = "10 1 /fixture/ChatGPT\n13 10 /fixture/codex app-server"
-        let backend = DualClientController.detectBackend(processList: before, desktopPIDs: [10])!
-        let replacement = DualClientController.detectBackend(processList: after, desktopPIDs: [10])!
+        let backend = DualClientController.detectBackend(processList: before, desktopPIDs: [10], codexHome: { _ in nil })!
+        let replacement = DualClientController.detectBackend(processList: after, desktopPIDs: [10], codexHome: { _ in nil })!
         precondition(backend.serverPIDs == [11] && replacement.serverPIDs == [13])
         precondition(controller.confirmDesktopLogin(profileID: "primary", scope: "A", backend: backend))
         controller.reportDetectionIssue(.readFailed, backend: backend, retry: true)
@@ -304,8 +313,9 @@ private actor ProfileClient: QuotaClient {
         duplicate.state.snapshot = originalDuplicate
         precondition(state.homeAccounts.count == 4 && state.duplicateAccountIDs.isEmpty)
 
-        let fixture = "10 1 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT\n11 10 /fixture/codex -c usagebar_account_id=\"" + third.id + "\" -c sqlite_home=/fixture -c cli_auth_credentials_store=file app-server\n12 11 /fixture/codex app-server"
-        precondition(DualClientController.detectProfile(processList: fixture, desktopPIDs: [10]) == third.id)
+        let fixture = "10 1 /Applications/ChatGPT.app/Contents/MacOS/ChatGPT\n11 10 /fixture/codex -c sqlite_home=/fixture -c cli_auth_credentials_store=file app-server\n12 11 /fixture/codex app-server"
+        let home = AppState.secondAccountHome.deletingLastPathComponent().appendingPathComponent(third.id).path
+        precondition(DualClientController.detectBackend(processList: fixture, desktopPIDs: [10], codexHome: { _ in home })?.profileID == third.id)
         await state.stop()
         for id in state.additionalAccountIDs { UserDefaults(suiteName: "com.guoyuming.UsageBar.account." + id)?.removePersistentDomain(forName: "com.guoyuming.UsageBar.account." + id) }
         print("PASS: four accounts, stable IDs, persisted registry, dynamic roles, reminders and nested backend detection")

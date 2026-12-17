@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import OSLog
 
 @MainActor
@@ -122,17 +123,25 @@ final class DualClientController: ObservableObject {
         try data.write(to: target, options: .atomic)
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
     }
-    static func prepareLauncher(cliPath: String, home: URL = AppState.secondAccountHome, profileID: String = "secondary") throws -> URL {
+    static func prepareLauncher(cliPath: String, home: URL, profileID: String,
+                                primary: URL = primaryHome, launcherRoot: URL = root) throws -> URL {
         let cli = try CodexClient.discover(custom: cliPath)
         let fm = FileManager.default
-        for folder in [root, profile, home] {
+        for folder in [launcherRoot, home] {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
-        try shareConfiguration(primary: primaryHome, secondary: home)
-        try shareSessions(primary: primaryHome, secondary: home)
-        try syncWorkspaceState(primary: primaryHome, secondary: home)
-        let launcher = root.appendingPathComponent("codex-" + profileID)
-        let source = "#!/bin/sh\nunset OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN CODEX_APP_SERVER_WS_URL\nexport CODEX_HOME=" + quote(home.path) + "\nexec " + quote(cli) + " -c 'cli_auth_credentials_store=\"file\"' -c " + quote("sqlite_home=\"" + primaryHome.path + "\"") + " -c " + quote("usagebar_account_id=\"" + profileID + "\"") + " \"$@\"\n"
+        try shareConfiguration(primary: primary, secondary: home)
+        try shareSessions(primary: primary, secondary: home)
+        try syncWorkspaceState(primary: primary, secondary: home)
+        let launcher = launcherRoot.appendingPathComponent("codex-" + profileID)
+        let sqliteOverride = quote("sqlite_home=\"" + primary.path + "\"")
+        let source = """
+        #!/bin/sh
+        unset OPENAI_API_KEY CODEX_API_KEY CODEX_ACCESS_TOKEN CODEX_APP_SERVER_WS_URL
+        export CODEX_HOME=\(quote(home.path))
+        exec \(quote(cli)) -c 'cli_auth_credentials_store="file"' -c \(sqliteOverride) "$@"
+
+        """
         try source.write(to: launcher, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: launcher.path)
         return launcher
@@ -171,10 +180,8 @@ final class DualClientController: ObservableObject {
     private var firstReadFailureAt: Date?
     private var detectionGeneration = 0
     private static let detectionLog = Logger(subsystem: "com.guoyuming.UsageBar", category: "DesktopAccount")
-    nonisolated static func detectProfile(processList: String, desktopPIDs: Set<Int32>) -> String? {
-        detectBackend(processList: processList, desktopPIDs: desktopPIDs)?.profileID
-    }
-    nonisolated static func detectBackend(processList: String, desktopPIDs: Set<Int32>) -> DesktopBackend? {
+    nonisolated static func detectBackend(processList: String, desktopPIDs: Set<Int32>,
+                                          codexHome: (Int32) throws -> String?) -> DesktopBackend? {
         let rows = processList.split(separator: "\n").compactMap { line -> (Int32, Int32, String)? in
             let parts = line.split(maxSplits: 2, omittingEmptySubsequences: true, whereSeparator: { $0 == " " || $0 == "\t" })
             guard parts.count == 3, let pid = Int32(parts[0]), let parent = Int32(parts[1]) else { return nil }
@@ -204,19 +211,51 @@ final class DualClientController: ObservableObject {
             return true
         }
         guard !servers.isEmpty else { return nil }
-        let identities = Set(servers.map { server -> String in
-            let prefix = "usagebar_account_id=\""
-            if let range = server.2.range(of: prefix), let end = server.2[range.upperBound...].firstIndex(of: "\"") {
-                let id = String(server.2[range.upperBound..<end])
-                if id == "secondary" || UUID(uuidString: id) != nil { return id }
-            }
-            return server.2.contains("sqlite_home=") && server.2.contains("cli_auth_credentials_store=") ? "secondary" : "primary"
+        let primary = CodexClient.primaryHome().standardizedFileURL.path
+        let accounts = AppState.secondAccountHome.deletingLastPathComponent().standardizedFileURL.path
+        let identities = try? Set(servers.map { server -> String in
+            guard let path = try codexHome(server.0), !path.isEmpty else { return "primary" }
+            let home = URL(fileURLWithPath: path).standardizedFileURL
+            if home.path == primary { return "primary" }
+            let id = home.lastPathComponent
+            guard home.deletingLastPathComponent().path == accounts,
+                  id == "secondary" || UUID(uuidString: id) != nil else { throw CodexFailure.invalidResponse }
+            return id
         })
-        guard identities.count == 1, let profileID = identities.first else { return nil }
+        guard let identities, identities.count == 1, let profileID = identities.first else { return nil }
         return DesktopBackend(profileID: profileID, serverPIDs: Set(servers.map { $0.0 }))
     }
-    nonisolated static func detectSecondary(processList: String, desktopPIDs: Set<Int32>) -> Bool? {
-        detectProfile(processList: processList, desktopPIDs: desktopPIDs).map { $0 != "primary" }
+
+    nonisolated static func readCodexHome(pid: Int32) throws -> String? {
+        // Read only the chosen backend. Unlike the printable ps output, the
+        // kernel's NUL-separated entries preserve spaces and distinguish argv from env.
+        var query = [CTL_KERN, KERN_PROCARGS2, pid]
+        let count = u_int(query.count)
+        let headerSize = MemoryLayout<Int32>.size
+        var size = 0
+        guard sysctl(&query, count, nil, &size, nil, 0) == 0, size > headerSize else {
+            throw CodexFailure.invalidResponse
+        }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&query, count, &buffer, &size, nil, 0) == 0, size > headerSize else {
+            throw CodexFailure.invalidResponse
+        }
+        let argc = buffer.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }
+        let bytes = buffer.prefix(size)
+        // The header is followed by the executable path, padding, argc strings, then env.
+        guard argc > 0, let executableEnd = bytes[headerSize...].firstIndex(of: 0),
+              var cursor = bytes[executableEnd...].firstIndex(where: { $0 != 0 }) else {
+            throw CodexFailure.invalidResponse
+        }
+        for _ in 0..<argc {
+            guard let end = bytes[cursor...].firstIndex(of: 0) else { throw CodexFailure.invalidResponse }
+            cursor = end + 1
+        }
+        let environment = bytes[cursor...].split(separator: 0)
+        guard environment.first?.contains(UInt8(ascii: "=")) == true else { throw CodexFailure.invalidResponse }
+        let prefix = "CODEX_HOME=".utf8
+        return environment.first(where: { $0.starts(with: prefix) })
+            .map { String(decoding: $0.dropFirst(prefix.count), as: UTF8.self) }
     }
     nonisolated static let desktopPath = "/Applications/ChatGPT.app"
     private static func desktopPIDs(bundleID: String) -> Set<Int32> {
@@ -231,7 +270,7 @@ final class DualClientController: ObservableObject {
             do { try process.run() } catch { return nil }
             let data = pipe.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
             guard process.terminationStatus == 0 else { return nil }
-            return detectBackend(processList: String(decoding: data, as: UTF8.self), desktopPIDs: desktopPIDs)
+            return detectBackend(processList: String(decoding: data, as: UTF8.self), desktopPIDs: desktopPIDs, codexHome: readCodexHome)
         }.value
     }
     func stopDesktopDetection() {
