@@ -9,6 +9,14 @@
 
 Windows 版在 Codex 左侧栏显示额度和重置卡，安装步骤和截图见独立分支。[Windows 分支说明](https://github.com/1078302479/codex-usage-bar/tree/windows) · [Windows 下载页](https://github.com/1078302479/codex-usage-bar/releases/tag/windows-v0.1.7)
 
+## v0.2.1 · 修复 ChatGPT 账号切换
+
+修复新版 ChatGPT 在切换账号后因无法识别 `usagebar_account_id` 而启动失败的问题。现在通过后端的 `CODEX_HOME` 识别账号，保留独立登录和共享会话。
+
+如果仍看到配置错误，请退出报错窗口，更新 CodexUsageBar 后重新切换账号。无需修改 `config.toml`。
+
+[完整版本说明](docs/releases/v0.2.1.md)
+
 ## v0.2.0 · 潮汐工坊与双平台
 
 - **双平台潮汐**：可在「设置 → 连接与更新」启用 Antigravity，在同一个弹窗和菜单栏查看 Codex 与 Antigravity 额度。
@@ -157,7 +165,7 @@ CodexUsageBar 是一个轻量的原生 macOS 菜单栏工具，使用 Swift、Ap
 
 ## 安装
 
-1. 在 [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest) 下载最新安装包（如 `CodexUsageBar-0.2.0-mac-arm64.dmg`）。
+1. 在 [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest) 下载最新安装包（如 `CodexUsageBar-0.2.1-mac-arm64.dmg`）。
 2. 双击 DMG，将 **CodexUsageBar** 拖到右侧 **Applications（应用程序）** 文件夹。
 3. 推出安装磁盘，从“应用程序”打开应用。
 4. 需要自启动时，进入 **设置 → 关于 → 登录时自动启动**；可在 **设置 → 外观** 切换「跟随系统 / 简体中文 / English」语言与时区。

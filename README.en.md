@@ -8,6 +8,14 @@
 
 The Windows edition shows quota and reset credits in the Codex sidebar. Its installation guide and screenshot are on the Windows branch. [Windows branch guide](https://github.com/1078302479/codex-usage-bar/blob/windows/README.en.md) · [Windows release](https://github.com/1078302479/codex-usage-bar/releases/tag/windows-v0.1.7)
 
+## v0.2.1 · ChatGPT account switching fix
+
+Fixed a startup failure after switching accounts in recent ChatGPT versions. CodexUsageBar now identifies the active account from the backend’s `CODEX_HOME` and no longer passes the unsupported `usagebar_account_id` option. Logins remain separate and sessions stay shared.
+
+If the configuration error is still visible, quit the affected window, update CodexUsageBar and switch accounts again. No edits to `config.toml` are needed.
+
+[Release notes](docs/releases/v0.2.1.md)
+
 ## v0.2.0 · Tide Studio & Dual Platform
 
 - **Dual-Platform Tide**: Enable Antigravity in Settings → Connection & Updates to view both Codex and Antigravity quotas in one popup and menu bar.
@@ -156,7 +164,7 @@ No Intel binary is provided and Intel hardware has not been validated. API-key-o
 
 ## Install
 
-1. Download the latest DMG (e.g. `CodexUsageBar-0.2.0-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
+1. Download the latest DMG (e.g. `CodexUsageBar-0.2.1-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
 2. Open the DMG and drag **CodexUsageBar** into **Applications**.
 3. Eject the installation disk and launch the app from Applications.
 4. Optionally enable **Settings → About → Launch at login**; switch between System / English / Simplified Chinese and System / Beijing time zone under **Settings → Appearance**.
