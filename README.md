@@ -7,7 +7,7 @@
   <p><a href="https://github.com/1078302479/codex-usage-bar/releases/latest">macOS 下载页</a> · <a href="#界面预览">macOS 界面截图</a> · <a href="#从源码构建">从源码构建</a> · <a href="docs/architecture.md">技术说明</a></p>
 </div>
 
-Windows 版在 Codex 左侧栏显示额度和重置卡，安装步骤和截图见独立分支。[Windows 分支说明](https://github.com/1078302479/codex-usage-bar/tree/windows) · [Windows 下载页](https://github.com/1078302479/codex-usage-bar/releases/tag/windows-v0.1.7)
+[Windows 版](https://github.com/1078302479/codex-usage-bar-win)已迁移至独立仓库，可在 Codex 左侧栏查看剩余额度、重置倒计时和重置卡明细。[下载 Windows 版](https://github.com/1078302479/codex-usage-bar-win/releases)
 
 ## v0.2.1 · 修复 ChatGPT 账号切换
 
