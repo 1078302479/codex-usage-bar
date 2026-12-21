@@ -1,5 +1,27 @@
 import AppKit
 
+enum RadarBadge: String {
+    case preview = "dot.radiowaves.left.and.right"
+    case reset = "bolt.fill"
+
+    @MainActor var glyph: NSImage {
+        NSImage(size: TideAppIcon.menuGlyph.size, flipped: false) { rect in
+            draw(in: rect)
+            return true
+        }
+    }
+
+    func draw(in rect: NSRect) {
+        let color = self == .preview ? NSColor.systemIndigo : NSColor.systemOrange
+        guard let symbol = NSImage(systemSymbolName: rawValue, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [color])) else { return }
+        let scale = min(rect.width / symbol.size.width, rect.height / symbol.size.height)
+        let size = NSSize(width: symbol.size.width * scale, height: symbol.size.height * scale)
+        symbol.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                               width: size.width, height: size.height))
+    }
+}
+
 @MainActor
 enum TideAppIcon {
     static let menuGlyph: NSImage = {

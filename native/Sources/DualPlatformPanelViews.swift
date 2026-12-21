@@ -91,6 +91,10 @@ struct DualOverviewPanelView: View {
 
     var body: some View {
         VStack(spacing: compact ? 8 : 10) {
+            ResetRadarView(radar: owner.radar) {
+                owner.settingsTab = .reminders
+                openSettings()
+            }
             codexOverviewCard
             antigravityOverviewCard
             resetTimelineCard

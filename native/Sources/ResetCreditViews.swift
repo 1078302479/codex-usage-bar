@@ -2,11 +2,13 @@ import SwiftUI
 
 @MainActor
 struct ResetCreditReminderSettingsView: View {
+    let radar: ResetRadarController
     @ObservedObject var controller: ResetCreditReminderController
     @ObservedObject var lowQuota: LowQuotaReminderController
 
     var body: some View {
         Form {
+            RadarSettings(radar: radar, openSettings: controller.openSystemSettings)
             Section(L10n.t("用完预测", en: "Usage Forecast")) {
                 Toggle(L10n.t("预计在重置前用完时提醒", en: "Notify if quota may run out before reset"), isOn: Binding(get: { lowQuota.forecastEnabled }, set: { value in
                     Task { await lowQuota.setForecastEnabled(value) }

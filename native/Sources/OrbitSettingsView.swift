@@ -114,7 +114,7 @@ struct UsageSettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(state.reminderAccount.map { L10n.t("当前登录账号：", en: "Active account: ") + ($0.snapshot?.accountLabel ?? L10n.t("等待核验", en: "Awaiting verification")) } ?? L10n.t("等待确认当前登录账号", en: "Identifying the active account"))
                     .font(.caption).foregroundStyle(PanelPalette.secondary).padding(.horizontal, 30).padding(.top, 12)
-                ResetCreditReminderSettingsView(controller: state.reminders, lowQuota: state.lowQuotaReminders).disabled(preview)
+                ResetCreditReminderSettingsView(radar: state.radar, controller: state.reminders, lowQuota: state.lowQuotaReminders).disabled(preview)
             }
         case .about: aboutPage
         }

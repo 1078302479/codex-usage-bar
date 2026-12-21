@@ -60,6 +60,18 @@ final class AppState: ObservableObject {
 
     func syncActiveReminders(force: Bool = false) {
         guard codexHome == nil else { onReminderDataChange?(); return }
+        if radar.enabled && !paused && !dualClient.isSwitching {
+            let now = Date()
+            let samples = homeAccounts.compactMap { entry -> RadarSample? in
+                let account = entry.state
+                guard !account.isSigningOut, account.verified, let snapshot = account.snapshot,
+                      let scope = snapshot.accountScope, let bucket = account.bucket,
+                      (-60...300).contains(now.timeIntervalSince(snapshot.observedAt)) else { return nil }
+                return RadarSample(scope: scope, bucket: bucket, time: snapshot.observedAt,
+                                   credits: snapshot.resetCredits?.availableCount, label: tideAvatarLabel(entry.id))
+            }
+            radar.observe(samples, now: now)
+        }
         let entries = creditReminderAccounts.map { (snapshot: $0.snapshot, verified: $0.verified && !paused) }
         guard force || reminderScope != reminders.scope || !entries.elementsEqual(reminderEntries, by: { $0 == $1 }) else { return }
         reminderScope = reminders.scope
@@ -124,6 +136,7 @@ final class AppState: ObservableObject {
         }
     }
     let reminders: ResetCreditReminderController
+    let radar: ResetRadarController
     let lowQuotaReminders: LowQuotaReminderController
     @Published var panelHeight: CGFloat = 800
     @Published var settingsTab: SettingsTab = .menuBar
@@ -584,6 +597,7 @@ final class AppState: ObservableObject {
         self.codexHome = codexHome
         self.loginOpener = loginOpener; self.secondaryFactory = secondaryFactory
         reminders = ResetCreditReminderController(defaults: defaults, center: reminderCenter)
+        radar = ResetRadarController(defaults: defaults, center: reminderCenter)
         lowQuotaReminders = LowQuotaReminderController(defaults: defaults, center: reminderCenter)
         let loadedPreferences: Preferences
         if let data = defaults.data(forKey: "preferences.v1"), let saved = try? JSONDecoder().decode(Preferences.self, from: data) { loadedPreferences = saved }
@@ -622,6 +636,12 @@ final class AppState: ObservableObject {
             guard let self else { return }
             for account in self.creditReminderAccounts {
                 account.scheduleRefresh(reason: "重置卡提醒核验", delay: 0)
+            }
+        }
+        radar.verify = { [weak self] in
+            guard let self, !self.paused, !self.dualClient.isSwitching else { return }
+            for (index, entry) in self.homeAccounts.enumerated() where !entry.state.isSigningOut {
+                entry.state.scheduleRefresh(reason: "Codex 重置核验", delay: 0.2 + Double(index) * 0.25)
             }
         }
         lowQuotaReminders.activeSnapshot = { [weak self] in
@@ -779,6 +799,7 @@ final class AppState: ObservableObject {
     func start() {
         guard !started else { return }
         started = true; paused = false
+        if codexHome == nil { radar.start() }
         reminders.start()
         let home = codexHome ?? CodexClient.primaryHome()
         let monitor = ClientLogMonitor(root: home.appendingPathComponent("sessions")) { [weak self] date in
@@ -1125,7 +1146,7 @@ final class AppState: ObservableObject {
         guard !paused else { return }
         secondAccount?.pause(); cancelSignIn()
         for account in additionalAccounts.values { account.pause() }
-        if codexHome == nil { antigravity.pause() }
+        if codexHome == nil { radar.pause(); antigravity.pause() }
         paused = true; verified = false; invalidateConnection()
         scheduleTidePaceExpiry()
         if codexHome == nil { dualClient.stopDesktopDetection() }
@@ -1140,12 +1161,13 @@ final class AppState: ObservableObject {
         scheduleTidePaceExpiry()
         secondAccount?.resume()
         for account in additionalAccounts.values { account.resume() }
-        if codexHome == nil { antigravity.resume() }
+        if codexHome == nil { radar.start(); antigravity.resume() }
         configureClock(); configurePolling(); scheduleRefresh(reason: "唤醒核验", delay: recovery.wakeDelay)
         if codexHome == nil { dualClient.detectRunningAccount(force: true) }
         onDisplayChange?()
     }
     func stop() async {
+        radar.pause()
         if codexHome == nil {
             dualClient.stopDesktopDetection()
             await antigravity.stop()

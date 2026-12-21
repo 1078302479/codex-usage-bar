@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private var signalDimmed = false
 
     private struct MenuImageKey: Equatable {
+        let radarBadge: RadarBadge?
         let stacked: Bool
         let picture: TideMenuPicture?
         let dualPicture: DualTideMenuPicture?
@@ -43,6 +44,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         popover.delegate = self
         state.onPanelResize = { [weak self] height in self?.resizePopover(requestedHeight: height) }
         state.onToggleFloatingWidget = { [weak self] in self?.toggleFloatingWidget() }
+        state.radar.onShowSimulation = { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.state.radar.simulation != nil else { return }
+                self.state.accountPickerPresented = false
+                if self.state.effectivePlatformTab == .antigravity { self.state.activePlatformTab = .codex }
+                self.showPopover()
+            }
+        }
+        state.radar.onMenuChange = { [weak self] in self?.updatePresentation() }
         state.onDisplayChange = { [weak self] in self?.updatePresentation() }
         updatePresentation()
     }
@@ -93,10 +103,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let identifier = response.notification.request.identifier
+        let radarEvent = identifier.hasPrefix("usagebar.radar.")
         let action = response.actionIdentifier
         let profile = response.notification.request.content.userInfo["recommendedProfileID"] as? String
         guard action != LowQuotaReminder.later else { return }
         await MainActor.run {
+            if identifier == "usagebar.test.radar" && self.state.radar.enabled {
+                self.state.radar.simulate(preview: false)
+                return
+            }
+            if radarEvent && self.state.radar.enabled {
+                self.state.radar.endSimulation()
+                if !self.state.radar.report.showsCard(at: Date()) {
+                    self.state.radar.historyVisible = true
+                    self.state.settingsTab = .reminders
+                    self.openSettings()
+                    return
+                }
+                self.state.accountPickerPresented = false
+                self.state.activePlatformTab = .codex
+                self.state.radar.expanded = true
+            }
             self.showPopover()
             if action == LowQuotaReminder.showRecommendation, let profile, self.state.canSwitchAccount(profile) {
                 self.state.selectedAccountID = profile
@@ -126,13 +154,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         updateFloatingWidgetVisibility()
         guard let button = statusItem?.button else { return }
         let displayed = state.menuBarAccount
-        let dualPicture = DualTideMenuPicture.make(owner: state, preferences: state.preferences)
+        let radarBadge = state.radar.menuBadge
+        var dualPicture = DualTideMenuPicture.make(owner: state, preferences: state.preferences)
         let lines = dualPicture == nil ? QuotaPresentation.stackedLines(snapshot: displayed.snapshot, preferences: state.preferences, verified: displayed.verified, now: displayed.now) : []
         let colors = dualPicture == nil ? MenuBarRenderer.stackedColors(snapshot: displayed.snapshot, preferences: state.preferences, verified: displayed.verified, now: displayed.now) : []
         let style = state.preferences.menuStyle
         let stacked = dualPicture == nil && style == .stack
-        let picture = dualPicture == nil && style != .stack && style != .legacy ? TideMenuPicture.make(account: displayed, preferences: state.preferences) : nil
-        let imageKey = MenuImageKey(stacked: stacked, picture: picture, dualPicture: dualPicture,
+        var picture = dualPicture == nil && style != .stack && style != .legacy ? TideMenuPicture.make(account: displayed, preferences: state.preferences) : nil
+        picture?.radarBadge = radarBadge
+        dualPicture?.radarBadge = radarBadge
+        let imageKey = MenuImageKey(radarBadge: radarBadge, stacked: stacked, picture: picture, dualPicture: dualPicture,
                                    lines: stacked ? lines : [],
                                    showIcon: state.preferences.showIcon, appearance: state.preferences.appearance,
                                    colors: colors)
@@ -147,7 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             if !button.title.isEmpty { button.title = "" }
         } else if stacked {
             if menuImageKey != imageKey {
-                button.image = MenuBarRenderer.stackedImage(lines: lines, showIcon: state.preferences.showIcon, colors: colors)
+                button.image = MenuBarRenderer.stackedImage(lines: lines, showIcon: state.preferences.showIcon, colors: colors, radarBadge: radarBadge)
             }
             button.imagePosition = .imageOnly
             // Install the replacement artwork before removing the old title.
@@ -157,7 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             let title = MenuBarRenderer.title(snapshot: displayed.snapshot, preferences: state.preferences, verified: displayed.verified, now: displayed.now)
             if !button.attributedTitle.isEqual(to: title) { button.attributedTitle = title }
             if state.preferences.showIcon {
-                if menuImageKey != imageKey { button.image = TideAppIcon.menuGlyph }
+                if menuImageKey != imageKey { button.image = radarBadge?.glyph ?? TideAppIcon.menuGlyph }
                 button.imagePosition = .imageLeading
             } else {
                 // Restore text rendering when leaving the stacked image layout.
@@ -181,6 +212,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             if let pinned = ag.pinnedGroup {
                 tooltipLines.append(L10n.t("固定组：\(pinned.name) · \(ag.timestampLabel)", en: "Pinned group: \(pinned.name) · \(ag.timestampLabel)"))
             }
+        }
+        if radarBadge != nil {
+            let radar = state.radar.simulation ?? state.radar.report
+            let focus = radar.highlight(now: Date(), recovered: false)
+            let notice = focus.kind == .preview ? ResetRadarController.Alert.preview.headline : ResetRadarController.Alert.reset.headline
+            let detail = focus.event.map { AppLocalization.formatDate($0.date, format: "MM-dd HH:mm") + " · " + RadarReport.zoneLabel } ?? radar.target?.label ?? ""
+            tooltipLines.insert((state.radar.simulation == nil ? "" : L10n.t("模拟 · ", en: "Demo · ")) + notice + " " + detail, at: 0)
         }
         button.toolTip = tooltipLines.joined(separator: "\n")
         button.setAccessibilityLabel("CodexUsageBar " + (dualPicture?.imageDescription ?? picture?.imageDescription ?? (stacked ? lines.joined(separator: "，") : displayed.menuTitle)))

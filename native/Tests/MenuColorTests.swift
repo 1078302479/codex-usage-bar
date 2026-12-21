@@ -97,6 +97,48 @@ import AppKit
         precondition(picture.text == "78/64")
         let image = picture.image(dark: false)
         precondition(image.size.width > 20 && image.size.height == 22 && image.tiffRepresentation?.isEmpty == false)
+        var menu = decoded
+        menu.showIcon = true
+        menu.isAntigravityEnabled = true
+        menu.effectiveDualMenuBarMode = .dual
+        func compare(_ normal: NSImage, _ preview: NSImage, changed: Bool = true) {
+            precondition(normal.size == preview.size)
+            precondition((normal.tiffRepresentation != preview.tiffRepresentation) == changed)
+        }
+        compare(TideAppIcon.menuGlyph, RadarBadge.reset.glyph)
+        let lines = ["7d 64%", "5h 78%"]
+        compare(MenuBarRenderer.stackedImage(lines: lines, showIcon: true),
+                MenuBarRenderer.stackedImage(lines: lines, showIcon: true, radarBadge: .reset))
+        compare(MenuBarRenderer.stackedImage(lines: lines, showIcon: true, radarBadge: .preview),
+                MenuBarRenderer.stackedImage(lines: lines, showIcon: true, radarBadge: .reset))
+        for style in TideMenuStyle.allCases {
+            var dual = DualTideMenuPicture.make(owner: account, preferences: menu, style: style)!
+            let original = dual.image(dark: false)
+            dual.radarBadge = .reset
+            compare(original, dual.image(dark: false))
+            let bolt = dual.image(dark: false)
+            dual.radarBadge = .preview
+            compare(original, dual.image(dark: false))
+            compare(bolt, dual.image(dark: false))
+            dual.radarBadge = nil
+            compare(original, dual.image(dark: false), changed: false)
+            if style != .stack && style != .legacy {
+                var single = TideMenuPicture.make(account: account, preferences: menu, style: style)
+                let base = single.image(dark: true)
+                single.radarBadge = .reset
+                compare(base, single.image(dark: true))
+                let bolt = single.image(dark: true)
+                single.radarBadge = .preview
+                compare(bolt, single.image(dark: true))
+            }
+        }
+        menu.effectiveDualMenuBarMode = .single
+        menu.effectiveDualMenuBarSinglePin = .antigravity
+        var ag = DualTideMenuPicture.make(owner: account, preferences: menu)!
+        let agBase = ag.image()
+        ag.radarBadge = .reset
+        compare(agBase, ag.image(), changed: false)
+        print("PASS: fixed-size radar and reset bolt, original artwork restored, Antigravity unchanged")
         let accents = picture.accents.colors(dark: false)
         precondition(accents.wave.usingColorSpace(.sRGB)!.greenComponent > 0.65)
         preferences.showSecondary = false

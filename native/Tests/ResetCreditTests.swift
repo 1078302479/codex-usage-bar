@@ -67,6 +67,7 @@ private actor CardFixtureClient: QuotaClient {
         return (ResetCreditReminderController(defaults: defaults, center: center, clock: { instant }), defaults, suite)
     }
     @MainActor static func main() async throws {
+        try await radarNotifications()
         AppLocalization.apply(timeZone: .beijing, language: .zhHans)
         defer { AppLocalization.apply(timeZone: .system, language: .system) }
         check(ResetCreditSummary.compactRemainingLabel(until: instant, now: instant) == "已到期，待核验", "Expired cards never show positive time")
@@ -506,5 +507,157 @@ private actor CardFixtureClient: QuotaClient {
         check(await center.pendingIDs() == aIDs, "Active-only scope cancels the backup reminder")
         print("PASS: A/B primary reminder routing, backup-view isolation and obsolete notification cancellation")
         print("PASS: opt-in triggers account validation; initialization, sleep/wake and normal-quit integration")
+    }
+}
+
+extension ResetCreditTests {
+    @MainActor static func radarNotifications() async throws {
+        let suite = "radar.test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let center = TestReminderCenter()
+        let fresh = ResetRadarController(defaults: defaults, center: center)
+        precondition(fresh.enabled && fresh.alerts == Set(ResetRadarController.Alert.allCases))
+        await fresh.toggle(.credit, false)
+        precondition(ResetRadarController(defaults: defaults, center: center).alerts == [.preview, .reset, .recovery])
+        await fresh.toggle(.recovery, false)
+        fresh.setEnabled(false)
+        precondition(!ResetRadarController(defaults: defaults, center: center).enabled)
+        fresh.setEnabled(true)
+        let mockPreview = try RadarReport.demo(now: Date(), preview: true)
+        let mockReset = try RadarReport.demo(now: Date(), preview: false)
+        precondition(mockPreview.signal && mockPreview.events.count == 6)
+        precondition(!mockReset.signal && mockReset.events.filter { $0.kind == .reset }.count == 6)
+        precondition(mockReset.events.filter { $0.kind == .credit }.count == 1)
+        let clock = Date()
+        precondition(mockPreview.highlight(now: clock, recovered: false).kind == .preview)
+        precondition(mockReset.highlight(now: clock, recovered: false).kind == .reset)
+        precondition(mockReset.highlight(now: clock, recovered: true).kind == .recovery)
+        precondition(mockReset.highlight(now: clock.addingTimeInterval(86401), recovered: false).kind == .history)
+        await fresh.enableMainAlerts()
+        precondition(fresh.alerts == [.preview, .reset])
+        print("PASS: defaults and mock API: 5 resets + 1 credit + signal -> 6 resets + 1 credit")
+        let radar = ResetRadarController(defaults: defaults, center: center)
+        for alert in ResetRadarController.Alert.allCases { await radar.toggle(alert, true) }
+        let now = Date()
+        let time = now.addingTimeInterval(-1).ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        func payload(_ rows: [[String: String]], signal: Bool = false) throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["events": rows, "updated_at": time, "official_signal": signal])
+        }
+        let first = ["id":"1", "group":"reset", "announcement_state":"announced", "announced_at": now.addingTimeInterval(-86400).ISO8601Format()]
+        let unconfirmed = ["id":"2", "group":"reset", "announcement_state":"none", "announced_at":time]
+        let reset = ["id":"2", "group":"reset", "announcement_state":"announced", "announced_at":time]
+        let credit = ["id":"3", "group":"credits", "banked_state":"available", "announced_at":time]
+        let base = try payload([first, unconfirmed])
+        await radar.apply(base, base, now: now)
+        let initial = await center.lowQuotaAdded
+        precondition(initial.isEmpty && radar.report.events.count == 1)
+        precondition(!radar.report.showsCard(at: now))
+        precondition(mockReset.showsCard(at: now))
+        let resetDate = mockReset.recentReset(at: now)!.date
+        precondition(mockReset.showsCard(at: resetDate.addingTimeInterval(86399)))
+        precondition(!mockReset.showsCard(at: resetDate.addingTimeInterval(86400)))
+        precondition(mockPreview.target?.deadline == true)
+        precondition(mockPreview.target?.countdown(at: clock) == "2h 0m")
+        let pacific = RadarTarget.parse(["text":"Reset landing tomorrow by 4pm PST.", "announced_at":"2026-12-18T21:41:00Z"], reference: now)
+        precondition(pacific?.date == RadarEvent.date("2026-12-20T00:00:00Z"))
+        precondition(RadarTarget.parse(["text":"maybe tomorrow"], reference: now) == nil)
+        var creditOnly = RadarReport()
+        try creditOnly.timeline(payload([credit]), now: now)
+        precondition(!creditOnly.showsCard(at: now))
+        precondition(creditOnly.previousReset(at: now, excluding: nil) == nil)
+        precondition(mockReset.previousReset(at: clock, excluding: mockReset.recentReset(at: clock))?.days == 8)
+        precondition(mockPreview.previousReset(at: clock, excluding: nil)?.days == 8)
+        var recent = RadarReport()
+        try recent.timeline(payload([credit, reset]), now: now)
+        precondition(recent.showsCard(at: now) && recent.highlight(now: now, recovered: false).kind == .reset)
+        var panelRequests = 0
+        radar.onShowSimulation = { panelRequests += 1 }
+        let liveCache = defaults.data(forKey: "resetRadar.cache.v1")
+        radar.simulate(preview: true)
+        precondition(panelRequests == 1 && radar.showsPanelCard(at: now) && radar.menuBadge == .preview)
+        precondition(radar.simulation?.signal == true && !radar.report.signal)
+        radar.simulate(preview: false, openPanel: false)
+        precondition(panelRequests == 1 && radar.showsPanelCard(at: now) && radar.menuBadge == .reset)
+        precondition(radar.simulation?.events.first?.kind == .reset)
+        let simulatedFocus = radar.simulation!.highlight(now: now, recovered: false)
+        precondition(radar.previousReset(at: now, focus: simulatedFocus)?.date == RadarEvent.date(first["announced_at"]))
+        radar.endSimulation()
+        precondition(!radar.showsPanelCard(at: now) && radar.simulation == nil)
+        radar.simulate(preview: false)
+        precondition(panelRequests == 2 && radar.showsPanelCard(at: now))
+        radar.pause()
+        precondition(!radar.showsPanelCard(at: now))
+        precondition(defaults.data(forKey: "resetRadar.cache.v1") == liveCache)
+        print("PASS: simulation opens panel, switches state and exits without changing the live cache")
+        let preview = try payload([], signal: true)
+        await radar.apply(base, preview, now: now)
+        await radar.apply(base, preview, now: now.addingTimeInterval(300))
+        precondition(radar.report.previewReceivedAt == now && radar.report.showsCard(at: now))
+        var repeatedPreview = radar.report
+        let deadline = now.addingTimeInterval(86400)
+        let latest = try JSONSerialization.data(withJSONObject: ["official_signal": true, "updated_at": deadline.ISO8601Format()])
+        try repeatedPreview.forecast(latest, now: deadline)
+        precondition(repeatedPreview.previewReceivedAt == now)
+        precondition(repeatedPreview.showsCard(at: deadline.addingTimeInterval(-1)))
+        precondition(!repeatedPreview.showsCard(at: deadline))
+        let signals = await center.lowQuotaAdded
+        precondition(signals.count == 1 && radar.report.signal)
+
+        func sample(_ used: Double, _ offset: Double, _ scope: String = "a", _ count: Int = 1) -> RadarSample {
+            let window = QuotaWindow(usedPercent: used, windowDurationMins: 300, resetsAt: now.timeIntervalSince1970 + 1800)
+            let bucket = QuotaBucket(limitId: "codex", limitName: nil, primary: window, secondary: nil, planType: "plus", spendControlReached: nil, rateLimitReachedType: nil)
+            return RadarSample(scope: scope, bucket: bucket, time: now.addingTimeInterval(offset), credits: count)
+        }
+        let before = sample(80, -60)
+        precondition(sample(0, 0, "b").changes(from: before).isEmpty)
+        precondition(sample(0, 0, "a", 0).changes(from: before).isEmpty)
+        var backup = sample(75, -60, "b")
+        backup.label = "B"
+        radar.observe([before, backup], now: now)
+        radar.observe([sample(0, 0), backup], now: now)
+        let update = try payload([first, reset, reset, credit])
+        await radar.apply(update, base, now: now)
+        precondition(radar.localResult != nil && radar.report.events.count == 3)
+        precondition(radar.accountResults.count == 2 && radar.accountResults[0].contains("→") && !radar.accountResults[1].contains("→"))
+        precondition(radar.menuBadge == .reset)
+        let restored = ResetRadarController(defaults: defaults, center: center)
+        precondition(restored.report.showsCard(at: deadline.addingTimeInterval(-3)))
+        precondition(!restored.report.showsCard(at: deadline))
+        precondition(restored.report.highlight(now: now, recovered: false).kind == .reset)
+        print("PASS: silent initial history sync, preview window survives polls, reset and relaunch, hidden at 24h")
+        await restored.apply(update, base, now: now)
+        await restored.apply(nil, nil, now: now)
+        precondition(restored.failed && restored.report.events.count == 3)
+        let delivered = await center.lowQuotaAdded
+        precondition(delivered.count == 4 && Set(delivered.map(\.identifier)).count == 4)
+        precondition(restored.report.days(ending: now).count == 30)
+        precondition(RadarEvent.date("2026-12-19T21:56:02.000Z") != nil)
+        precondition(RadarEvent.date("2026-12-19T21:56:02Z") != nil)
+        var stale = RadarReport()
+        precondition((try? stale.timeline(update, now: now.addingTimeInterval(3600))) == nil)
+        restored.observe([before], now: now)
+        restored.observe([sample(0, 0)], now: now)
+        await restored.apply(update, base, now: now)
+        let repeated = await center.lowQuotaAdded
+        precondition(repeated.count == 4)
+        let saved = defaults.data(forKey: "resetRadar.cache.v1")
+        await restored.sendTest()
+        let testMessages = await center.lowQuotaAdded
+        precondition(testMessages.count == 5 && testMessages.last?.identifier == "usagebar.test.radar")
+        precondition(saved != nil && defaults.data(forKey: "resetRadar.cache.v1") == saved)
+        let retryCenter = TestReminderCenter()
+        let retry = ResetRadarController(defaults: defaults, center: retryCenter)
+        retry.retryDelays = [.milliseconds(40)]
+        await retryCenter.configure(fail: true)
+        let newReset = ["id":"retry", "group":"reset", "announcement_state":"announced", "announced_at":time]
+        let retryPayload = try payload([first, newReset])
+        await retry.apply(retryPayload, base, now: now)
+        await retryCenter.configure(fail: false)
+        try await Task.sleep(for: .milliseconds(150))
+        await retry.apply(retryPayload, base, now: now)
+        let retried = await retryCenter.lowQuotaAdded
+        precondition(retried.count == 1 && retried.first?.identifier == "usagebar.radar.reset.retry")
+        print("PASS: recent reset without preview, deadlines, account isolation, retry and deduplication")
     }
 }

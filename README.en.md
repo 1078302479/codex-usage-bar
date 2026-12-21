@@ -8,6 +8,15 @@
 
 The [Windows edition](https://github.com/1078302479/codex-usage-bar-win) now has its own repository. View remaining quotas, reset countdowns and reset credits in the Codex sidebar. [Installation guide](https://github.com/1078302479/codex-usage-bar-win/blob/main/README.en.md) · [Windows downloads](https://github.com/1078302479/codex-usage-bar-win/releases)
 
+## v0.2.2 · Codex Reset Radar
+
+- The menu bar shows a radar for previews and a lightning bolt for platform resets. The panel shows the previous reset time and elapsed calendar days.
+- View 30 days of resets and credit announcements in Settings → Notifications. Hover over a day for counts. Simulations keep your real history visible.
+- Radar and all four alerts default to on. Existing opt-outs are preserved. Banners require macOS notification permission. Radar checks public data from codex-reset.com every five minutes without sending account or quota data. A platform reset does not guarantee individual recovery.
+- The forecast shows “Tight margin” when projected quota at reset is below 10% without running out early.
+
+[Release notes](docs/releases/v0.2.2.md)
+
 ## v0.2.1 · ChatGPT account switching fix
 
 Fixed a startup failure after switching accounts in recent ChatGPT versions. CodexUsageBar now identifies the active account from the backend’s `CODEX_HOME` and no longer passes the unsupported `usagebar_account_id` option. Logins remain separate and sessions stay shared.
@@ -164,7 +173,7 @@ No Intel binary is provided and Intel hardware has not been validated. API-key-o
 
 ## Install
 
-1. Download the latest DMG (e.g. `CodexUsageBar-0.2.1-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
+1. Download the latest DMG (e.g. `CodexUsageBar-0.2.2-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
 2. Open the DMG and drag **CodexUsageBar** into **Applications**.
 3. Eject the installation disk and launch the app from Applications.
 4. Optionally enable **Settings → About → Launch at login**; switch between System / English / Simplified Chinese and System / Beijing time zone under **Settings → Appearance**.
@@ -269,7 +278,9 @@ docs/              Architecture, release notes and maintenance documentation
 
 ## Limits and feedback
 
-Only reset-credit expiry notifications are included; low-quota notifications, per-session details, and additional providers are not included. Expiry reminders are off by default. Opted-in users gain 15-minute card checks and a check before known reminder times. Card usage on another device is detected at the next validation. Normal quit preserves scheduled local notifications; shutdown, sleep, or Focus may delay delivery. Real system-banner delivery and reboot behavior still need validation after notification consent.
+**Codex Reset Radar** is enabled by default. An active preview shows a radar icon and card for up to 24 hours. A confirmed reset switches the icon to a lightning bolt. A confirmed reset starts its own 24-hour window from the recorded time, even without a preview. A countdown appears only for explicit targets or deadlines. Refreshing and restarting do not extend the window. History remains available under Settings → Notifications → Last 30 days. Times follow the app time zone. Settings → Notifications → Tests and diagnostics lets you simulate signals and resets without changing history, or send a test alert. Simulations open the menu bar panel and expire after two minutes. Preview times are examples set two hours ahead. Expand the radar to see a 30-day timeline and the four most recent events. While running, the app checks [codex-reset.com](https://codex-reset.com/) every five minutes and caches public records. No account or quota data is sent. Signals, resets, credit announcements and monitored-account recovery alerts are on by default. Allow notifications in macOS to receive them. Each alert can be disabled separately. Failed submissions are retried up to three times while running, after 5, 30 and 120 seconds. Historical events are silent on first sync. The radar highlights early increases of at least five percentage points to 95% or higher within 30 minutes of a reported reset. This does not establish the cause or guarantee eligibility.
+
+Expiry reminders are off by default. Opted-in users gain 15-minute card checks and a check before known reminder times. Card usage on another device is detected at the next validation. Normal quit preserves scheduled local notifications; shutdown, sleep, or Focus may delay delivery. Real system-banner delivery and reboot behavior still need validation after notification consent.
 
 Expired authentication, real account switching, extended uptime, different Codex versions, and actual login-after-reboot behavior need broader validation. Real local account reads, reset-credit details, and the main native UI flows have been verified.
 

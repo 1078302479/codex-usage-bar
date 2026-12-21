@@ -38,6 +38,7 @@ struct TideMenuPicture: Equatable {
     let stale: Bool
     var trailingIcon = false
     var accents = TideLiquidAccents()
+    var radarBadge: RadarBadge?
 
     @MainActor static func make(account: AppState, preferences p: Preferences, style: TideMenuStyle? = nil) -> Self {
         let bucket = account.bucket
@@ -110,7 +111,12 @@ struct TideMenuPicture: Equatable {
             let y = (22 - amount.size().height) / 2
             before.draw(at: NSPoint(x: 1, y: y))
             if showIcon {
-                drawSymbol(at: beforeWidth + 1 + (trailingIcon ? amountWidth + 3 : 0), ink: labelColor, colors: colors, dimmedSignal: dimmedSignal)
+                let x = beforeWidth + 1 + (trailingIcon ? amountWidth + 3 : 0)
+                if let radarBadge {
+                    radarBadge.draw(in: NSRect(x: x, y: 2, width: symbolWidth - 3, height: 18))
+                } else {
+                    drawSymbol(at: x, ink: labelColor, colors: colors, dimmedSignal: dimmedSignal)
+                }
             }
             amount.draw(at: NSPoint(x: beforeWidth + (trailingIcon ? 0 : symbolWidth) + 1, y: y))
             after.draw(at: NSPoint(x: width - afterWidth, y: y))
@@ -208,6 +214,7 @@ struct DualTideMenuPicture: Equatable {
     let primaryColorRules: [PercentageColorRule]?
     let secondaryColorRules: [PercentageColorRule]?
     var accents = TideLiquidAccents()
+    var radarBadge: RadarBadge?
 
     @MainActor static func make(owner: AppState, preferences p: Preferences, style: TideMenuStyle? = nil) -> Self? {
         guard p.isAntigravityEnabled else { return nil }
@@ -378,7 +385,9 @@ struct DualTideMenuPicture: Equatable {
                 let width = max(24, leadingW + textW + 4)
 
                 let image = NSImage(size: NSSize(width: width, height: 22), flipped: false) { _ in
-                    if showIcon {
+                    if showIcon, let radarBadge, seg.kind == .codex {
+                        radarBadge.draw(in: NSRect(x: 2, y: 2, width: badgeW, height: 18))
+                    } else if showIcon {
                         let pillColor = seg.kind == .alert
                             ? TidePalette.rgb(0xFF4D5E).withAlphaComponent(0.20)
                             : ink.withAlphaComponent(0.14)
@@ -437,7 +446,11 @@ struct DualTideMenuPicture: Equatable {
                     let xVal = xBadge + badgeColW + 5
                     // Right-align percentages so reset times align cleanly across both rows.
                     let valOffset = valColW - ceil(row.value.size().width)
-                    row.badge.draw(at: NSPoint(x: xBadge, y: y))
+                    if let radarBadge, segments[index].kind == .codex {
+                        radarBadge.draw(in: NSRect(x: xBadge, y: y + 1, width: badgeColW, height: 10))
+                    } else {
+                        row.badge.draw(at: NSPoint(x: xBadge, y: y))
+                    }
                     row.value.draw(at: NSPoint(x: xVal + valOffset, y: y))
                     row.reset.draw(at: NSPoint(x: xVal + valColW, y: y))
                 }
@@ -490,7 +503,10 @@ struct DualTideMenuPicture: Equatable {
                     NSBezierPath(rect: NSRect(x: lineX, y: 5, width: 1, height: 12)).fill()
                     cursor += dividerGap
                 }
-                if item.badgeWidth > 0 {
+                if item.badgeWidth > 0, let radarBadge, item.segment.kind == .codex {
+                    radarBadge.draw(in: NSRect(x: cursor, y: 2, width: item.badgeWidth, height: 18))
+                    cursor += item.badgeWidth + 4
+                } else if item.badgeWidth > 0 {
                     let pillColor = item.segment.kind == .alert
                         ? TidePalette.rgb(0xFF4D5E).withAlphaComponent(0.20)
                         : ink.withAlphaComponent(0.14)

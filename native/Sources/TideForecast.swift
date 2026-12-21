@@ -7,10 +7,23 @@ struct TideQuotaHistory {
     }
 
     struct Projection {
+        enum PaceStatus: Equatable, Sendable {
+            case safe
+            case tight
+            case willExhaust
+        }
+
+        static let tightRemainingThreshold: Double = 10
+
         let samples: [Sample]
         let reset: Date
         let exhaustion: Date?
         let remainingAtReset: Double
+
+        var paceStatus: PaceStatus {
+            if exhaustion != nil { return .willExhaust }
+            return remainingAtReset < Self.tightRemainingThreshold ? .tight : .safe
+        }
     }
 
     struct LongTermProjection: Equatable, Sendable {

@@ -304,10 +304,14 @@ struct TideForecastCard: View {
                             .buttonStyle(.plain).font(.system(size: 11, weight: .bold))
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(TidePalette.indigo.opacity(0.14), in: Capsule()).foregroundStyle(TidePalette.indigo)
-                    } else if projection.exhaustion == nil {
+                    } else if projection.paceStatus == .safe {
                         Text(L10n.t("✓ 节奏安全", en: "✓ On track")).font(.system(size: 11, weight: .bold))
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(TidePalette.green.opacity(0.15), in: Capsule()).foregroundStyle(TidePalette.green)
+                    } else if projection.paceStatus == .tight {
+                        Text(L10n.t("余量偏紧", en: "Tight margin")).font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(TidePalette.amber.opacity(0.15), in: Capsule()).foregroundStyle(TidePalette.amber)
                     }
                 }.frame(minHeight: 24)
                 Group {
@@ -323,11 +327,28 @@ struct TideForecastCard: View {
                         let remaining = projection.remainingAtReset
                         let rounded = remaining.rounded()
                         let percent = QuotaPresentation.percent(abs(remaining - rounded) < 0.05 && (1...99).contains(rounded) ? rounded : remaining)
-                        let amount = Text(percent).bold().foregroundColor(TidePalette.green)
-                        if AppLocalization.isEnglish {
-                            Text("At this pace, about \(amount) will remain at reset.")
+                        let isTight = projection.paceStatus == .tight
+                        let amount = Text(percent).bold().foregroundColor(isTight ? TidePalette.amber : TidePalette.green)
+                        if isTight {
+                            if AppLocalization.isEnglish {
+                                if remaining < 1 {
+                                    Text("At this pace, \(amount) will remain at reset—watch your usage.")
+                                } else {
+                                    Text("At this pace, only about \(amount) will remain at reset—watch your usage.")
+                                }
+                            } else {
+                                if remaining < 1 {
+                                    Text("按当前速度，重置时仅剩 \(amount)，注意控制用量。")
+                                } else {
+                                    Text("按当前速度，重置时仅剩约 \(amount)，注意控制用量。")
+                                }
+                            }
                         } else {
-                            Text("按当前速度，重置时大约还剩 \(amount)，可以放心用。")
+                            if AppLocalization.isEnglish {
+                                Text("At this pace, about \(amount) will remain at reset.")
+                            } else {
+                                Text("按当前速度，重置时大约还剩 \(amount)，可以放心用。")
+                            }
                         }
                     }
                 }.frame(minHeight: 19.5, alignment: .topLeading)

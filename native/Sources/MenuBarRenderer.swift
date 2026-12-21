@@ -53,7 +53,7 @@ enum MenuBarRenderer {
             .map { percentageColors(snapshot: snapshot, preferences: $0, verified: verified, now: now) }
     }
     static func stackedImage(lines: [String], showIcon: Bool, colors: [[NSColor]] = [],
-                             foreground: NSColor = .labelColor) -> NSImage {
+                             foreground: NSColor = .labelColor, radarBadge: RadarBadge? = nil) -> NSImage {
         let font = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium)
         let rows = Array(lines.prefix(2)).enumerated().map { index, line in
             attributed(line, colors: index < colors.count ? colors[index] : [], font: font, foreground: foreground)
@@ -61,13 +61,15 @@ enum MenuBarRenderer {
         let textWidth = ceil(rows.map { $0.size().width }.max() ?? 0)
         let iconWidth: CGFloat = showIcon ? (rows.isEmpty ? 18 : 23) : 0
         let size = NSSize(width: max(16, iconWidth + textWidth), height: 22)
-        let glyph = showIcon ? TideAppIcon.menuGlyph : nil
+        let glyph = showIcon ? (radarBadge?.glyph ?? TideAppIcon.menuGlyph) : nil
         let image = NSImage(size: size, flipped: false) { _ in
             if let glyph {
                 let rect = NSRect(x: 0, y: 2.5, width: 17, height: 17)
                 glyph.draw(in: rect)
-                foreground.setFill()
-                rect.fill(using: .sourceAtop)
+                if radarBadge == nil {
+                    foreground.setFill()
+                    rect.fill(using: .sourceAtop)
+                }
             }
             for (index, row) in rows.enumerated() {
                 let y: CGFloat = rows.count == 1 ? 5 : (index == 0 ? 10.5 : -0.5)

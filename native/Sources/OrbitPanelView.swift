@@ -9,6 +9,12 @@ struct OrbitPanelContent: View {
     var body: some View {
         let account = owner.displayedAccount
         VStack(spacing: owner.preferences.panelCompact == true ? 7 : 10) {
+            if !owner.accountPickerPresented {
+                ResetRadarView(radar: owner.radar) {
+                    owner.settingsTab = .reminders
+                    openSettings()
+                }
+            }
             if owner.accountPickerPresented {
                 TideAccountDrawer(owner: owner, controller: controller, openSettings: openSettings)
             } else if let retryAt = account.nextRetryAt {

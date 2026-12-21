@@ -277,6 +277,14 @@ import Foundation
               later.map { $0 > now.addingTimeInterval(1800) } == true,
               "the weighted short-window forecast favors the recent pace at equal start and end usage")
 
+        let safeProjection = TideQuotaHistory.Projection(samples: [], reset: now.addingTimeInterval(1800), exhaustion: nil, remainingAtReset: 10)
+        let tightProjection = TideQuotaHistory.Projection(samples: [], reset: now.addingTimeInterval(1800), exhaustion: nil, remainingAtReset: 0.4)
+        let exhaustProjection = TideQuotaHistory.Projection(samples: [], reset: now.addingTimeInterval(1800), exhaustion: now.addingTimeInterval(600), remainingAtReset: 0)
+        check(safeProjection.paceStatus == .safe &&
+              tightProjection.paceStatus == .tight &&
+              exhaustProjection.paceStatus == .willExhaust,
+              "projection pace status distinguishes safe, tight (<10% including <1%), and will-exhaust states")
+
         var weekly = TideQuotaHistory()
         let weeklyReset = now.addingTimeInterval(3 * 86_400)
         let weeklyLast = observation(70, at: now, secondaryUsed: 50, secondaryReset: weeklyReset)
