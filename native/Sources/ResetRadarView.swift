@@ -6,7 +6,7 @@ struct RadarSettings: View {
     var body: some View {
         Section(L10n.t("Codex 重置雷达", en: "Codex Reset Radar")) {
             Toggle(L10n.t("启用重置雷达", en: "Enable reset radar"),
-                   isOn: Binding(get: { radar.enabled }, set: radar.setEnabled))
+                   isOn: Binding(get: { radar.enabled }, set: { radar.setEnabled($0) }))
             Text(L10n.t("每 5 分钟查询公开消息，不上传账号或额度。个人恢复仅在平台重置前后 30 分钟内检测到提前回升时提示。",
                         en: "Checks public news every 5 minutes. Account and quota stay local. Early recovery is matched within 30 minutes of a platform reset."))
                 .font(.caption).foregroundStyle(.secondary)
