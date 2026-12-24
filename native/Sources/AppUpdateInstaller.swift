@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 
 struct AppReleaseAsset: Decodable, Sendable {
     let name: String
@@ -96,7 +97,7 @@ enum AppUpdateInstaller {
         let app = directory.appendingPathComponent("CodexUsageBar.app")
         guard let bundle = Bundle(url: app), bundle.bundleIdentifier == bundleID,
               let found = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-              AppRelease.version(found) == AppRelease.version(version), let executable = bundle.executableURL else {
+              AppRelease.version(found) == AppRelease.version(version), bundle.executableURL != nil else {
             throw UpdateFailure.invalid("应用身份或版本不匹配，已停止更新。")
         }
         for name in ["AppIcon.icns", "LICENSE", "NOTICE"] {
@@ -106,7 +107,14 @@ enum AppUpdateInstaller {
             }
         }
         try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
-        try run("/usr/bin/lipo", ["-verify_arch", architecture, executable.path])
+        #if arch(arm64)
+        let expectedCPU = CPU_TYPE_ARM64
+        #else
+        let expectedCPU = CPU_TYPE_X86_64
+        #endif
+        guard bundle.executableArchitectures?.contains(where: { $0.int32Value == expectedCPU }) == true else {
+            throw UpdateFailure.invalid("安装包不支持当前应用架构，已停止更新。")
+        }
         return app
     }
     // Both entry points run under the same lock so pruning cannot interrupt a rollback.
