@@ -8,6 +8,13 @@
 
 The [Windows edition](https://github.com/1078302479/codex-usage-bar-win) now has its own repository. View remaining quotas, reset countdowns and reset credits in the Codex sidebar. [Installation guide](https://github.com/1078302479/codex-usage-bar-win/blob/main/README.en.md) · [Windows downloads](https://github.com/1078302479/codex-usage-bar-win/releases)
 
+## v0.2.3 · Online update fix
+
+- Fixed online updates failing at architecture verification: the updater now reads the update package's architectures via system APIs instead of invoking the external `lipo` tool.
+- If an update package does not support the current architecture, the updater now says so clearly and stops.
+
+[Release notes](docs/releases/v0.2.3.md)
+
 ## v0.2.2 · Codex Reset Radar
 
 - The menu bar shows a radar for previews and a lightning bolt for platform resets. The panel shows the previous reset time and elapsed calendar days.
@@ -173,7 +180,7 @@ No Intel binary is provided and Intel hardware has not been validated. API-key-o
 
 ## Install
 
-1. Download the latest DMG (e.g. `CodexUsageBar-0.2.2-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
+1. Download the latest DMG (e.g. `CodexUsageBar-0.2.3-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
 2. Open the DMG and drag **CodexUsageBar** into **Applications**.
 3. Eject the installation disk and launch the app from Applications.
 4. Optionally enable **Settings → About → Launch at login**; switch between System / English / Simplified Chinese and System / Beijing time zone under **Settings → Appearance**.

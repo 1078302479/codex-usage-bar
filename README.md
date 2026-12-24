@@ -9,6 +9,13 @@
 
 [Windows 版](https://github.com/1078302479/codex-usage-bar-win)已迁移至独立仓库，可在 Codex 左侧栏查看剩余额度、重置倒计时和重置卡明细。[下载 Windows 版](https://github.com/1078302479/codex-usage-bar-win/releases)
 
+## v0.2.3 · 修复在线更新
+
+- 修复在线更新时架构校验失败导致无法安装的问题：不再调用外部 `lipo` 命令，改用系统 API 读取更新包的架构信息。
+- 更新包不支持当前架构时会给出明确提示并停止更新。
+
+[完整版本说明](docs/releases/v0.2.3.md)
+
 ## v0.2.2 · Codex 重置雷达
 
 - 菜单栏用雷达图标提示重置预告，用闪电图标提示平台重置。弹窗显示上次重置时间和距今天数。
@@ -176,7 +183,7 @@ CodexUsageBar 是一个轻量的原生 macOS 菜单栏工具，使用 Swift、Ap
 
 ## 安装
 
-1. 在 [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest) 下载最新安装包（如 `CodexUsageBar-0.2.2-mac-arm64.dmg`）。
+1. 在 [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest) 下载最新安装包（如 `CodexUsageBar-0.2.3-mac-arm64.dmg`）。
 2. 双击 DMG，将 **CodexUsageBar** 拖到右侧 **Applications（应用程序）** 文件夹。
 3. 推出安装磁盘，从“应用程序”打开应用。
 4. 需要自启动时，进入 **设置 → 关于 → 登录时自动启动**；可在 **设置 → 外观** 切换「跟随系统 / 简体中文 / English」语言与时区。
