@@ -1,0 +1,39 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve version
+        id: version
+        run: |
+          VERSION="$(sed -n 's/.*CFBundleShortVersionString<\/key><string>\([0-9.]*\)<\/string>.*/\1/p' scripts/build-native.sh)"
+          test -n "$VERSION"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match app version v$VERSION" >&2
+            exit 1
+          fi
+          test -f "docs/releases/v$VERSION.md"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Install DMG packaging dependencies
+        run: python3 -m pip install --target .build/dmg-python ds-store==1.3.1 mac-alias==2.2.2
+      - name: Test, build, package and verify
+        run: python3 scripts/release-preflight.py
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" \
+            "build/CodexUsageBar-$VERSION-mac-arm64.dmg" \
+            "build/CodexUsageBar-$VERSION-mac-arm64.zip" \
+            build/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" \
+            --title "v$VERSION" \
+            --notes-file "docs/releases/v$VERSION.md"
