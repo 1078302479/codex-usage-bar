@@ -91,42 +91,117 @@ struct OrbitSwitchButton: View {
     var subtle = false
     var title = "切换账号"
     @Environment(\.orbitPreview) private var preview
-    private var enabled: Bool {
-        owner.canSwitchAccount(profileID)
-    }
-    var body: some View {
-        Button { owner.pendingSwitchConfirmation = profileID } label: {
-            HStack(spacing: 5) {
-                if controller.isSwitching && controller.targetProfileID == profileID { ProgressView().controlSize(.mini) }
-                else { Image(systemName: "arrow.left.arrow.right") }
-                Text(controller.isSwitching && controller.targetProfileID == profileID ? "切换中…" : title)
-            }.frame(maxWidth: expanded ? .infinity : nil)
-        }.buttonStyle(OrbitAccountSwitchStyle(subtle: subtle)).disabled(!enabled).opacity(enabled ? 1 : 0.45)
-            .help("切换至此账号并重启客户端，请先保存任务")
-            .accessibilityLabel("切换至 \(account.snapshot?.accountLabel ?? "此账号") 并重启客户端")
-            .alert("切换账号并重启客户端？", isPresented: Binding(get: { owner.pendingSwitchConfirmation == profileID }, set: { if !$0 { owner.pendingSwitchConfirmation = nil } })) {
-                Button("取消", role: .cancel) { }
-                Button(preview ? "模拟切换" : "切换并重启") {
-                    if preview, let scope = account.snapshot?.accountScope {
-                        _ = controller.confirmProfile(scope: scope)
-                        owner.selectedAccountID = profileID
-                    } else { controller.switchToProfile(profileID, cliPath: owner.preferences.cliPath) }
+    @StateObject private var resetHolder = ResetHolder()
+
+    @MainActor
+    private final class ResetHolder: ObservableObject {
+        var task: Task<Void, Never>?
+        func arm(owner: AppState, profileID: String) {
+            cancel()
+            task = Task { [weak owner] in
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                if owner?.pendingSwitchConfirmation == profileID {
+                    withAnimation(.easeOut(duration: 0.14)) { owner?.pendingSwitchConfirmation = nil }
                 }
-            } message: {
-                Text("将切换至 \(account.snapshot?.accountLabel ?? "此账号")。客户端会重启，请先保存正在进行的任务。现有项目和聊天继续共用。" + (preview ? "\n当前为演示预览，不会重启客户端。" : ""))
             }
+        }
+        func cancel() { task?.cancel(); task = nil }
+    }
+
+    private var directLaunch: Bool { controller.canLaunchDirectly(profileID) }
+    private var enabled: Bool { owner.canSwitchAccount(profileID) }
+    private var confirming: Bool { owner.pendingSwitchConfirmation == profileID && !directLaunch }
+    private var switchingThis: Bool { controller.isSwitching && controller.targetProfileID == profileID }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if confirming {
+                Button {
+                    resetHolder.cancel()
+                    withAnimation(.easeOut(duration: 0.14)) { owner.pendingSwitchConfirmation = nil }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .frame(width: 24, height: 30)
+                        .foregroundStyle(PanelPalette.secondary)
+                        .background(PanelPalette.background, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(PanelPalette.border) }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("取消切换", en: "Cancel switch"))
+            }
+            Button {
+                if directLaunch || confirming {
+                    executeSwitch()
+                } else {
+                    if !preview { TideFeedback.haptic(.alignment, enabled: owner.preferences.effectiveHapticEnabled) }
+                    withAnimation(.easeInOut(duration: 0.14)) { owner.pendingSwitchConfirmation = profileID }
+                    resetHolder.arm(owner: owner, profileID: profileID)
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    if switchingThis {
+                        ProgressView().controlSize(.mini)
+                    } else if directLaunch {
+                        Image(systemName: "play.fill").font(.system(size: 9.5))
+                    } else if !confirming {
+                        Image(systemName: "arrow.left.arrow.right")
+                    }
+                    Text(buttonText)
+                }.frame(maxWidth: expanded ? .infinity : nil)
+            }
+            .buttonStyle(OrbitAccountSwitchStyle(subtle: subtle && !confirming, destructive: confirming))
+            .disabled(!enabled)
+            .opacity(enabled ? 1 : 0.45)
+            .help(directLaunch
+                  ? L10n.t("直接以此账号启动 ChatGPT 客户端", en: "Launch ChatGPT with this account")
+                  : (confirming
+                     ? L10n.t("再次点击确认重启 ChatGPT，请先保存任务", en: "Click again to confirm restarting ChatGPT")
+                     : L10n.t("点击后二次确认，将重启客户端切换至此账号", en: "Click to confirm switching and restarting client")))
+            .accessibilityLabel(directLaunch
+                                ? L10n.t("以 \(account.snapshot?.accountLabel ?? "此账号") 启动客户端", en: "Launch client with \(account.snapshot?.accountLabel ?? "this account")")
+                                : L10n.t("切换至 \(account.snapshot?.accountLabel ?? "此账号") 并重启客户端", en: "Switch to \(account.snapshot?.accountLabel ?? "this account") and restart client"))
+        }
+        .onDisappear {
+            resetHolder.cancel()
+            if owner.pendingSwitchConfirmation == profileID { owner.pendingSwitchConfirmation = nil }
+        }
+    }
+
+    private var buttonText: String {
+        if switchingThis { return L10n.t("切换中…", en: "Switching…") }
+        if directLaunch { return L10n.t("启动", en: "Launch") }
+        if confirming { return preview ? L10n.t("模拟切换", en: "Simulate") : L10n.t("确认重启", en: "Restart") }
+        return title
+    }
+
+    private func executeSwitch() {
+        resetHolder.cancel()
+        owner.pendingSwitchConfirmation = nil
+        if preview, let scope = account.snapshot?.accountScope {
+            _ = controller.confirmProfile(scope: scope)
+            owner.selectedAccountID = profileID
+        } else {
+            TideFeedback.haptic(.levelChange, enabled: owner.preferences.effectiveHapticEnabled)
+            TideFeedback.playSound(.click, enabled: owner.preferences.effectiveSoundEnabled)
+            controller.switchToProfile(profileID, cliPath: owner.preferences.cliPath)
+        }
     }
 }
 
 struct OrbitAccountSwitchStyle: ButtonStyle {
     var subtle: Bool
+    var destructive: Bool = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 10, weight: .semibold))
             .padding(.horizontal, 10).frame(height: 30)
-            .foregroundStyle(subtle ? PanelPalette.primary : PanelPalette.background)
-            .background(subtle ? PanelPalette.background : PanelPalette.primary, in: RoundedRectangle(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(subtle ? PanelPalette.primary.opacity(0.25) : Color.clear) }
+            .foregroundStyle(destructive ? Color.white : (subtle ? PanelPalette.primary : PanelPalette.background))
+            .background(
+                destructive ? TidePalette.red : (subtle ? PanelPalette.background : PanelPalette.primary),
+                in: RoundedRectangle(cornerRadius: 8)
+            )
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(destructive ? Color.clear : (subtle ? PanelPalette.primary.opacity(0.25) : Color.clear)) }
             .opacity(configuration.isPressed ? 0.65 : 1)
     }
 }

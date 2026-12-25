@@ -337,12 +337,6 @@ private struct TidePanelHeader: View {
             }
         }
         .padding(.horizontal, 14).padding(.top, showsRefreshButton ? 14 : 2).padding(.bottom, showsRefreshButton ? 10 : 6)
-        if !active, controller.detected, !owner.accountPickerPresented, displayed.snapshot != nil {
-            Button(L10n.t("正在查看备用账号 · 返回当前", en: "Viewing backup account · Return to active account")) {
-                owner.selectedAccountID = controller.activeProfileID
-                owner.showingSecondAccountDetails = controller.activeSecondary
-            }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(TidePalette.indigo).padding(.bottom, 6)
-        }
     }
 }
 

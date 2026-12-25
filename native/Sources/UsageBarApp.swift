@@ -128,7 +128,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             self.showPopover()
             if action == LowQuotaReminder.showRecommendation, let profile, self.state.canSwitchAccount(profile) {
                 self.state.selectedAccountID = profile
-                self.state.accountPickerPresented = true
+                self.state.accountPickerPresented = false
+                if self.state.preferences.isAntigravityEnabled { self.state.activePlatformTab = .codex }
             }
         }
     }
@@ -354,12 +355,107 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     @objc private func statusClicked() {
         if let event = NSApp.currentEvent, event.type == .rightMouseUp, let button = statusItem.button {
             let menu = NSMenu()
+            appendQuickSwitchMenuItems(to: menu)
             let refresh = NSMenuItem(title: L10n.t("核验额度", en: "Refresh Quota"), action: #selector(refreshQuota), keyEquivalent: "r"); refresh.target = self; menu.addItem(refresh)
             let settings = NSMenuItem(title: L10n.t("设置…", en: "Settings…"), action: #selector(openSettings), keyEquivalent: ","); settings.target = self; menu.addItem(settings)
             menu.addItem(.separator())
             let quit = NSMenuItem(title: L10n.t("退出 CodexUsageBar", en: "Quit CodexUsageBar"), action: #selector(quit), keyEquivalent: "q"); quit.target = self; menu.addItem(quit)
             NSMenu.popUpContextMenu(menu, with: event, for: button)
         } else if popover.isShown { popover.performClose(nil) } else { showPopover() }
+    }
+
+    private func appendQuickSwitchMenuItems(to menu: NSMenu) {
+        let controller = state.dualClient
+        if controller.isSwitching {
+            let switching = NSMenuItem(title: L10n.t("正在切换账号并重启客户端…", en: "Switching account and restarting client…"), action: nil, keyEquivalent: "")
+            switching.isEnabled = false
+            menu.addItem(switching)
+            if controller.isWaitingForSlowClose {
+                let openClient = NSMenuItem(title: L10n.t("前往 ChatGPT 处理未保存内容", en: "Open ChatGPT"), action: #selector(activateDesktopFromMenu), keyEquivalent: "")
+                openClient.target = self
+                menu.addItem(openClient)
+                let force = NSMenuItem(title: L10n.t("强制重启 ChatGPT", en: "Force Restart ChatGPT"), action: #selector(forceRestartFromMenu), keyEquivalent: "")
+                force.target = self
+                menu.addItem(force)
+            }
+            menu.addItem(.separator())
+            return
+        }
+
+        let accounts = state.homeAccounts
+        guard !accounts.isEmpty else { return }
+        let directLaunch = controller.isDesktopClosed
+        let targets = accounts.filter { state.canSwitchAccount($0.id) }
+        guard !targets.isEmpty || (accounts.count > 1 && controller.detectionIssue != nil) else { return }
+
+        if controller.detected, let activeID = controller.activeProfileID,
+           let activeEntry = accounts.first(where: { $0.id == activeID }) {
+            let letter = state.tideAvatarLabel(activeID)
+            let name = activeEntry.state.snapshot?.accountLabel ?? letter
+            let header = NSMenuItem(title: L10n.t("当前登录：\(letter) · \(name)", en: "Active: \(letter) · \(name)"), action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+        } else if directLaunch {
+            let header = NSMenuItem(title: L10n.t("ChatGPT 未运行 · 选择账号启动", en: "ChatGPT not running · Launch as"), action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+        }
+
+        if !targets.isEmpty {
+            let container: NSMenu
+            if targets.count > 4 {
+                let sub = NSMenu()
+                let parent = NSMenuItem(
+                    title: directLaunch
+                        ? L10n.t("以指定账号启动 ChatGPT", en: "Launch ChatGPT as")
+                        : L10n.t("切换账号并重启 ChatGPT", en: "Switch Account & Restart"),
+                    action: nil, keyEquivalent: ""
+                )
+                parent.submenu = sub
+                menu.addItem(parent)
+                container = sub
+            } else {
+                container = menu
+            }
+
+            for entry in targets {
+                let letter = state.tideAvatarLabel(entry.id)
+                let label = entry.state.snapshot?.accountLabel ?? letter
+                let shortQuota = QuotaPresentation.value(entry.state.bucket?.primary, verified: entry.state.verified && !entry.state.isSigningOut, now: entry.state.now)
+                let quotaSuffix = shortQuota == "--" ? "" : " · 5h \(shortQuota)"
+                let title = directLaunch
+                    ? L10n.t("以 \(letter) 启动（\(label)\(quotaSuffix)）", en: "Launch \(letter) (\(label)\(quotaSuffix))")
+                    : L10n.t("切换到 \(letter) 并重启（\(label)\(quotaSuffix)）", en: "Switch to \(letter) (\(label)\(quotaSuffix))")
+                let item = NSMenuItem(title: title, action: #selector(quickSwitchAccountFromMenu(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = entry.id
+                container.addItem(item)
+            }
+        } else if controller.detectionIssue != nil && !directLaunch {
+            let retry = NSMenuItem(title: L10n.t("重新识别 ChatGPT 当前账号", en: "Re-detect Active ChatGPT Account"), action: #selector(redetectDesktopFromMenu), keyEquivalent: "")
+            retry.target = self
+            menu.addItem(retry)
+        }
+        menu.addItem(.separator())
+    }
+
+    @objc private func quickSwitchAccountFromMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, state.canSwitchAccount(id) else { return }
+        TideFeedback.haptic(.levelChange, enabled: state.preferences.effectiveHapticEnabled)
+        TideFeedback.playSound(.click, enabled: state.preferences.effectiveSoundEnabled)
+        state.dualClient.switchToProfile(id, cliPath: state.preferences.cliPath)
+    }
+
+    @objc private func activateDesktopFromMenu() {
+        state.dualClient.activateDesktopClient()
+    }
+
+    @objc private func forceRestartFromMenu() {
+        state.dualClient.forceRestartPendingSwitch()
+    }
+
+    @objc private func redetectDesktopFromMenu() {
+        state.dualClient.detectRunningAccount(force: true)
     }
 
     func showPopover() {

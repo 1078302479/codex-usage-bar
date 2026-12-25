@@ -112,8 +112,17 @@ private actor ProfileClient: QuotaClient {
             controller.reportDetectionIssue(.readFailed, backend: replacement, retry: true)
         }
         precondition(!controller.detected && controller.detectionIssue == .readFailed)
+        precondition(!controller.isDesktopClosed && !controller.canLaunchDirectly("primary") && !controller.canSwitchToProfile("secondary"))
+        // When ChatGPT is closed, any verified unique profile can be launched directly.
+        controller.profiles = { [("primary", nil, "A"), ("secondary", nil, "B"), ("dup", nil, "B"), ("unverified", nil, nil)] }
+        controller.reportDetectionIssue(.desktopClosed)
+        precondition(controller.isDesktopClosed && controller.switchPhase == .idle)
+        precondition(controller.canLaunchDirectly("primary") && controller.canSwitchToProfile("primary"))
+        precondition(controller.canLaunchDirectly("secondary") && controller.canSwitchToProfile("secondary"))
+        precondition(!controller.canLaunchDirectly("dup") && !controller.canSwitchToProfile("dup"), "Duplicate secondary profile cannot be launched")
+        precondition(!controller.canLaunchDirectly("unverified") && !controller.canSwitchToProfile("unverified"), "Unverified profile cannot be launched")
         controller.stopDesktopDetection()
-        print("PASS: transient desktop detection failure, backend replacement, retry exhaustion and login recovery")
+        print("PASS: transient desktop detection failure, backend replacement, retry exhaustion, direct launch when closed and login recovery")
     }
     @MainActor static func rejectRepeatedLogin() async throws {
         let suite = "usagebar-repeated-login-" + UUID().uuidString

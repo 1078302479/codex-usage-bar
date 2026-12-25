@@ -8,6 +8,12 @@ struct OrbitPanelContent: View {
 
     var body: some View {
         let account = owner.displayedAccount
+        let displayedID = owner.homeAccounts.first { $0.state === account }?.id ?? "primary"
+        let isActive = controller.detected && controller.activeProfileID == displayedID
+        let showsSwitchBanner = !owner.accountPickerPresented
+            && account.snapshot != nil
+            && !controller.isSwitching
+            && ((controller.detected && !isActive) || controller.isDesktopClosed)
         VStack(spacing: owner.preferences.panelCompact == true ? 7 : 10) {
             if !owner.accountPickerPresented {
                 ResetRadarView(radar: owner.radar) {
@@ -22,8 +28,12 @@ struct OrbitPanelContent: View {
             } else if owner.homeAccounts.isEmpty {
                 emptyAccount
             } else {
-                if controller.isSwitching || controller.detectionIssue != nil || DualClientPanelView.isVisible(controller) && controller.message != nil {
-                    DualClientPanelView(controller: controller)
+                if showsSwitchBanner {
+                    TideAccountSwitchBanner(owner: owner, controller: controller, account: account, profileID: displayedID)
+                        .id(displayedID)
+                }
+                if DualClientPanelView.isVisible(controller, hideDesktopClosedHint: showsSwitchBanner) {
+                    DualClientPanelView(controller: controller, hideDesktopClosedHint: showsSwitchBanner)
                 }
                 TideAccountOverview(owner: owner, account: account, openSettings: openSettings)
             }
@@ -141,7 +151,7 @@ private struct TideAccountOverview: View {
         return TideForecastCard(projection: account.tideProjection, reset: reset, windowLabel: bucket?.primary?.shortLabel ?? L10n.t("短周期", en: "Short"),
                          recommendation: recommendation, longTerm: account.tideLongTermProjection) {
             owner.selectedAccountID = $0
-            owner.accountPickerPresented = true
+            owner.accountPickerPresented = false
         }
     }
 }
@@ -179,13 +189,12 @@ private struct TideAccountDrawer: View {
     let openSettings: () -> Void
 
     var body: some View {
-        let displayed = owner.displayedAccount
-        let selected = owner.homeAccounts.first { $0.state === displayed }
         let recommendation = owner.tideRecommendation(for: owner.menuBarAccount)
-        let target = selected.flatMap { $0.id == controller.activeProfileID ? nil : $0 } ?? recommendation
         VStack(alignment: .leading, spacing: 6) {
-            Text("选择账号 · 单击只查看，不切换登录")
-                .font(.system(size: 11, weight: .bold)).tracking(0.6)
+            Text(controller.isDesktopClosed
+                 ? L10n.t("选择账号 · 点击查看额度或启动客户端", en: "Select an account to view quota or launch client")
+                 : L10n.t("选择账号 · 点击查看额度，可在面板顶部一键切换", en: "Select an account to view quota and switch from the panel"))
+                .font(.system(size: 11, weight: .bold)).tracking(0.4)
                 .foregroundStyle(TidePalette.tertiary).padding(.leading, 4)
             ForEach(owner.homeAccounts, id: \.id) { entry in
                 TideAccountRow(owner: owner, account: entry.state, id: entry.id, recommended: recommendation?.id == entry.id) {
@@ -193,18 +202,11 @@ private struct TideAccountDrawer: View {
                     owner.accountPickerPresented = false
                 }
             }
-            if let target {
-                TideHoldSwitch(owner: owner, controller: controller, account: target.state, id: target.id)
-                    .id(target.id)
-                Text("将正常退出 ChatGPT 并重新打开，请先保存任务")
-                    .font(.system(size: 11)).foregroundStyle(TidePalette.secondary)
-                    .frame(maxWidth: .infinity)
-            }
             if DualClientPanelView.isVisible(controller) { DualClientPanelView(controller: controller) }
             HStack {
-                Button("＋ 添加账号") { owner.addAccount() }.disabled(preview)
+                Button(L10n.t("＋ 添加账号", en: "＋ Add Account")) { owner.addAccount() }.disabled(preview)
                 Spacer()
-                Button("管理账号 →") { owner.settingsTab = .accounts; openSettings() }
+                Button(L10n.t("管理账号 →", en: "Manage Accounts →")) { owner.settingsTab = .accounts; openSettings() }
             }
             .font(.system(size: 12)).foregroundStyle(TidePalette.secondary)
             .buttonStyle(.plain).padding(.horizontal, 8).padding(.top, 5)
@@ -228,12 +230,12 @@ private struct TideAccountRow: View {
             HStack(spacing: 12) {
                 TideAvatar(index: owner.tideAvatarIndex(id), size: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(account.snapshot?.accountLabel ?? "账号待核验").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(account.snapshot?.accountLabel ?? L10n.t("账号待核验", en: "Awaiting verification")).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     HStack(spacing: 4) {
-                        Text(account.snapshot?.planType?.capitalized ?? "待核验")
-                        if current { Text("· ● 当前登录").foregroundStyle(TidePalette.green) }
-                        else if quota.cached { Text("· 上次核验") }
-                        else if let count = account.snapshot?.resetCredits?.availableCount { Text("· \(count) 张重置卡") }
+                        Text(account.snapshot?.planType?.capitalized ?? L10n.t("待核验", en: "Unverified"))
+                        if current { Text(L10n.t("· ● 当前登录", en: "· ● Active")).foregroundStyle(TidePalette.green) }
+                        else if quota.cached { Text(L10n.t("· 上次核验", en: "· Cached")) }
+                        else if let count = account.snapshot?.resetCredits?.availableCount { Text(L10n.t("· \(count) 张重置卡", en: "· \(count) credits")) }
                     }.font(.system(size: 11)).foregroundStyle(TidePalette.secondary)
                 }
                 Spacer(minLength: 2)
@@ -250,86 +252,210 @@ private struct TideAccountRow: View {
             }
             .padding(10).frame(maxWidth: .infinity)
             .background((selected && !current) || recommended ? TidePalette.card : .clear, in: RoundedRectangle(cornerRadius: 16))
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 16)
+                        .strokeBorder(current ? TidePalette.green.opacity(0.45) : TidePalette.indigo.opacity(0.45), lineWidth: 1)
+                }
+            }
             .contentShape(Rectangle())
             .overlay(alignment: .topTrailing) {
                 if recommended {
-                    Text("推荐 · 能撑最久").font(.system(size: 9.5, weight: .heavy))
+                    Text(L10n.t("推荐 · 能撑最久", en: "Best pick")).font(.system(size: 9.5, weight: .heavy))
                         .foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 2)
                         .background(TidePalette.indigo, in: Capsule()).offset(x: -12, y: -6)
                 }
             }
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityLabel((account.snapshot?.accountLabel ?? "账号待核验") + "，" + quota.summary)
+            .accessibilityLabel((account.snapshot?.accountLabel ?? L10n.t("账号待核验", en: "Awaiting verification")) + "，" + quota.summary)
     }
 }
 
 @MainActor
-private struct TideHoldSwitch: View {
+private struct TideAccountSwitchBanner: View {
     @ObservedObject var owner: AppState
     @ObservedObject var controller: DualClientController
     @ObservedObject var account: AppState
+    let profileID: String
     @Environment(\.orbitPreview) private var preview
+    @Environment(\.tidePanelPreferences) private var preferences
     @StateObject private var interaction = Interaction()
+
+    @MainActor
     private final class Interaction: ObservableObject {
-        @Published var progress: CGFloat = 0
-        @Published var accessibleConfirmation = false
+        @Published var confirming = false
+        var resetTask: Task<Void, Never>?
+
+        func arm() {
+            resetTask?.cancel()
+            confirming = true
+            resetTask = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                withAnimation(.easeOut(duration: 0.16)) { self?.confirming = false }
+            }
+        }
+
+        func cancel() {
+            resetTask?.cancel()
+            resetTask = nil
+            confirming = false
+        }
     }
-    let id: String
 
     var body: some View {
-        let name = account.snapshot?.accountLabel ?? "所选账号"
-        let letter = owner.tideAvatarLabel(id)
-        let enabled = owner.canSwitchAccount(id)
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                TidePalette.ink
-                LinearGradient(colors: [TidePalette.coral, TidePalette.indigo], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: geometry.size.width * interaction.progress)
-                Label(controller.isSwitching ? "正在切换…" : "按住 · 切换到 \(letter) 并重启客户端",
-                      systemImage: "clock").font(.system(size: 13, weight: .bold))
-                    .lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(TidePalette.card)
-                    .frame(maxWidth: .infinity)
-            }.clipShape(RoundedRectangle(cornerRadius: 14))
-        }.frame(height: 46)
-        .contentShape(Rectangle())
-        .onLongPressGesture(minimumDuration: 0.8, maximumDistance: 16) {
-            performSwitch()
-        } onPressingChanged: { pressing in
-            guard enabled else { return }
-            if pressing && !preview {
-                TideFeedback.haptic(enabled: owner.preferences.effectiveHapticEnabled)
-                TideFeedback.playSound(.click, enabled: owner.preferences.effectiveSoundEnabled)
-            }
-            withAnimation(pressing ? .linear(duration: 0.8) : .easeOut(duration: 0.15)) {
-                interaction.progress = pressing ? 1 : 0
+        let theme = TideTheme(skin: preferences.effectiveSkin)
+        let letter = owner.tideAvatarLabel(profileID)
+        let directLaunch = controller.canLaunchDirectly(profileID)
+        let enabled = preview || owner.canSwitchAccount(profileID)
+        let radius: CGFloat = theme.skin == .terminal ? 6 : 14
+
+        HStack(spacing: 8) {
+            if interaction.confirming && !directLaunch {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(TidePalette.coral)
+                    Text(L10n.t("将重启 ChatGPT，请先保存任务", en: "Restarts ChatGPT. Save work first."))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 4)
+                Button(L10n.t("取消", en: "Cancel")) {
+                    withAnimation(.easeOut(duration: 0.15)) { interaction.cancel() }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(theme.secondary)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: 8, style: .circular))
+                .keyboardShortcut(.cancelAction)
+
+                Button {
+                    executeSwitch()
+                } label: {
+                    Text(preview ? L10n.t("模拟切换", en: "Simulate") : L10n.t("确认重启", en: "Restart"))
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(
+                            LinearGradient(colors: [TidePalette.coral, TidePalette.red], startPoint: .leading, endPoint: .trailing),
+                            in: RoundedRectangle(cornerRadius: 8, style: .circular)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+            } else {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(directLaunch ? TidePalette.amber : TidePalette.indigo)
+                        .frame(width: 6.5, height: 6.5)
+                    if directLaunch {
+                        Text(L10n.t("ChatGPT 未运行", en: "ChatGPT not running"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(1)
+                    } else {
+                        Text(L10n.t("正在查看 \(letter)", en: "Viewing \(letter)"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(1)
+                        Button(L10n.t("返回当前", en: "Back")) {
+                            owner.selectedAccountID = controller.activeProfileID
+                            owner.showingSecondAccountDetails = controller.activeSecondary
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(TidePalette.indigo)
+                    }
+                }
+                Spacer(minLength: 4)
+                Button {
+                    if directLaunch {
+                        executeSwitch()
+                    } else {
+                        if !preview {
+                            TideFeedback.haptic(.alignment, enabled: owner.preferences.effectiveHapticEnabled)
+                        }
+                        withAnimation(.easeInOut(duration: 0.16)) { interaction.arm() }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: directLaunch ? "play.fill" : "arrow.triangle.2.circlepath")
+                            .font(.system(size: 10, weight: .bold))
+                        Text(directLaunch
+                             ? L10n.t("以 \(letter) 启动", en: "Launch \(letter)")
+                             : L10n.t("切换到 \(letter) 并重启", en: "Switch to \(letter)"))
+                            .font(.system(size: 11, weight: .bold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(theme.skin == .terminal ? theme.ink : theme.skin == .mono ? theme.background : .white)
+                    .padding(.horizontal, 10).padding(.vertical, 5.5)
+                    .background {
+                        if theme.skin == .terminal {
+                            RoundedRectangle(cornerRadius: 6, style: .circular).fill(Color.clear)
+                        } else if theme.skin == .mono {
+                            RoundedRectangle(cornerRadius: 8, style: .circular).fill(theme.ink)
+                        } else {
+                            LinearGradient(
+                                colors: directLaunch ? [TidePalette.green, TidePalette.indigo] : [TidePalette.coral, TidePalette.indigo],
+                                startPoint: .leading, endPoint: .trailing
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .circular))
+                        }
+                    }
+                    .overlay {
+                        if theme.skin == .terminal {
+                            RoundedRectangle(cornerRadius: 6, style: .circular).strokeBorder(theme.ink, lineWidth: 1)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+                .opacity(enabled ? 1 : 0.45)
+                .help(directLaunch
+                      ? L10n.t("直接以所选账号启动 ChatGPT 客户端", en: "Launch ChatGPT with the selected account")
+                      : (enabled
+                         ? L10n.t("点击后二次确认，将重启 ChatGPT 切换至此账号", en: "Click to confirm switching and restarting ChatGPT")
+                         : L10n.t("请先完成该账号核验后再切换", en: "Verify this account before switching")))
+                .accessibilityLabel(directLaunch
+                                    ? L10n.t("以 \(account.snapshot?.accountLabel ?? letter) 启动客户端", en: "Launch client with \(account.snapshot?.accountLabel ?? letter)")
+                                    : L10n.t("切换到 \(account.snapshot?.accountLabel ?? letter) 并重启客户端", en: "Switch to \(account.snapshot?.accountLabel ?? letter) and restart client"))
             }
         }
-        .opacity(enabled ? 1 : 0.45)
-        .allowsHitTesting(enabled)
-        .focusable(enabled)
-        .onKeyPress(.space) {
-            guard enabled else { return .ignored }
-            interaction.accessibleConfirmation = true
-            return .handled
+        .padding(.horizontal, 11).padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(
+            interaction.confirming && !directLaunch
+                ? TidePalette.coral.opacity(0.11)
+                : theme.card,
+            in: RoundedRectangle(cornerRadius: radius, style: .circular)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: radius, style: .circular)
+                .strokeBorder(
+                    interaction.confirming && !directLaunch
+                        ? TidePalette.coral.opacity(0.45)
+                        : (directLaunch ? TidePalette.amber.opacity(0.35) : TidePalette.indigo.opacity(0.32)),
+                    lineWidth: 1
+                )
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("切换到 \(name) 并重启客户端")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { if enabled { interaction.accessibleConfirmation = true } }
-        .alert("切换并重启客户端？", isPresented: $interaction.accessibleConfirmation) {
-            Button("取消", role: .cancel) {}
-            Button("切换并重启") { performSwitch() }
-        } message: { Text("将正常退出 ChatGPT 并重新打开，请先保存任务。") }
+        .onDisappear { interaction.cancel() }
+        .onChange(of: controller.isSwitching) { _, switching in
+            if switching { interaction.cancel() }
+        }
     }
 
-    private func performSwitch() {
-        guard owner.canSwitchAccount(id) else { return }
-        if preview { _ = controller.confirmProfile(scope: account.snapshot?.accountScope) }
-        else {
-            TideFeedback.haptic(.levelChange, enabled: owner.preferences.effectiveHapticEnabled)
-            TideFeedback.playSound(.click, enabled: owner.preferences.effectiveSoundEnabled)
-            controller.switchToProfile(id, cliPath: owner.preferences.cliPath)
+    private func executeSwitch() {
+        interaction.cancel()
+        if preview {
+            _ = controller.confirmProfile(scope: account.snapshot?.accountScope)
+            return
         }
-        owner.accountPickerPresented = false
+        guard owner.canSwitchAccount(profileID) else { return }
+        TideFeedback.haptic(.levelChange, enabled: owner.preferences.effectiveHapticEnabled)
+        TideFeedback.playSound(.click, enabled: owner.preferences.effectiveSoundEnabled)
+        controller.switchToProfile(profileID, cliPath: owner.preferences.cliPath)
     }
 }

@@ -9,6 +9,13 @@ final class DualClientController: ObservableObject {
         let profileID: String
         let serverPIDs: Set<Int32>
     }
+    enum SwitchPhase: Equatable {
+        case idle
+        case verifying(profileID: String, label: String, launching: Bool)
+        case closing(profileID: String, label: String, slow: Bool)
+        case launching(profileID: String, label: String)
+        case succeeded(profileID: String, label: String, launched: Bool)
+    }
     enum DetectionIssue: String {
         case desktopMissing = "找不到 Codex 客户端，请检查安装。"
         case desktopClosed = "Codex 客户端未运行。打开后会自动识别当前账号。"
@@ -18,6 +25,12 @@ final class DualClientController: ObservableObject {
         case readFailed = "暂时无法读取 Codex 当前账号。"
     }
     @Published private(set) var message: String?
+    @Published private(set) var switchPhase: SwitchPhase = .idle
+    var isDesktopClosed: Bool { !detected && detectionIssue == .desktopClosed }
+    var isWaitingForSlowClose: Bool {
+        if case .closing(_, _, true) = switchPhase { return true }
+        return false
+    }
     static var root: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/CodexUsageBar/account-switch") }
     static var primaryHome: URL { CodexClient.primaryHome() }
     static var profile: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Codex") }
@@ -148,9 +161,13 @@ final class DualClientController: ObservableObject {
     }
     private let defaults: UserDefaults
     var profiles: (() -> [(id: String, home: URL?, scope: String?)])?
+    var profileLabel: ((String) -> String?)?
     var onActiveProfile: ((String) -> Void)?
     @Published private(set) var activeProfileID: String?
     private var activeScope: String?
+    private var forceTerminateRequested = false
+    private var pendingSwitchBundleID: String?
+    private var clearSuccessTask: Task<Void, Never>?
     var confirmedScope: String? { detected ? activeScope : nil }
     func mayDiscardInactiveLogin(_ id: String) -> Bool {
         guard !isSwitching else { return false }
@@ -458,13 +475,41 @@ final class DualClientController: ObservableObject {
             detectionIssue = .loginUnavailable
         }
     }
+    func canLaunchDirectly(_ id: String) -> Bool {
+        let entries = profiles?() ?? []
+        guard isDesktopClosed, !isSwitching,
+              let scope = entries.first(where: { $0.id == id })?.scope,
+              entries.first(where: { $0.scope == scope })?.id == id else { return false }
+        return true
+    }
     func canSwitchToProfile(_ id: String) -> Bool {
+        if canLaunchDirectly(id) { return true }
         let entries = profiles?() ?? []
         guard detected, !isSwitching, id != activeProfileID, let activeScope,
               let scope = entries.first(where: { $0.id == id })?.scope, scope != activeScope,
               entries.first(where: { $0.scope == scope })?.id == id else { return false }
         let current = entries.first { $0.id == activeProfileID }?.scope
         return current == nil || current == activeScope
+    }
+    func activateDesktopClient() {
+        let bundleID = pendingSwitchBundleID ?? Bundle(url: URL(fileURLWithPath: Self.desktopPath))?.bundleIdentifier
+        guard let bundleID else { return }
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) where !app.isTerminated {
+            _ = app.activate(options: [.activateAllWindows])
+        }
+    }
+    func forceRestartPendingSwitch() {
+        guard isSwitching else { return }
+        forceTerminateRequested = true
+        guard let bundleID = pendingSwitchBundleID else { return }
+        for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) where !app.isTerminated {
+            _ = app.forceTerminate()
+        }
+    }
+    func dismissSwitchStatus() {
+        clearSuccessTask?.cancel(); clearSuccessTask = nil
+        if case .succeeded = switchPhase { switchPhase = .idle }
+        if !isSwitching { message = nil }
     }
     func switchToProfile(_ id: String, cliPath: String) {
         guard canSwitchToProfile(id) else { return }
@@ -477,36 +522,66 @@ final class DualClientController: ObservableObject {
         let profileID = profiles == nil ? (selectedSecondary ? "secondary" : "primary") : targetProfileID
         let useSecondary = profileID != "primary"
         let expectedScope = profiles?().first(where: { $0.id == profileID })?.scope
+        let label = profileLabel?(profileID) ?? (useSecondary ? L10n.t("备用账号", en: "Backup account") : L10n.t("主账号", en: "Primary account"))
+        let directLaunch = isDesktopClosed
         retryTask?.cancel(); retryTask = nil
+        clearSuccessTask?.cancel(); clearSuccessTask = nil
+        forceTerminateRequested = false
+        message = nil
         isSwitching = true
+        switchPhase = .verifying(profileID: profileID, label: label, launching: directLaunch)
         Task {
-            defer { isSwitching = false; desktopProcessChanged() }
+            defer {
+                isSwitching = false
+                forceTerminateRequested = false
+                pendingSwitchBundleID = nil
+                if case .succeeded = switchPhase {} else { switchPhase = .idle }
+                desktopProcessChanged()
+            }
             do {
-                let app = URL(fileURLWithPath: "/Applications/ChatGPT.app")
+                let app = URL(fileURLWithPath: Self.desktopPath)
                 guard let bundle = Bundle(url: app), let bundleID = bundle.bundleIdentifier else { throw CodexFailure.missingCLI }
+                pendingSwitchBundleID = bundleID
                 let home = profiles?().first(where: { $0.id == profileID })?.home ?? (useSecondary ? AppState.secondAccountHome : Self.primaryHome)
-                // Verify the intended native login before closing any window.
-                let check = CodexClient(codexHome: useSecondary ? home : nil)
-                let snapshot: QuotaSnapshot
-                do { snapshot = try await check.fetch(customPath: cliPath); await check.shutdown() }
+                // Verify the intended native login locally before closing any window.
+                let check = CodexClient(requestTimeout: 6, codexHome: useSecondary ? home : nil)
+                let verifiedScope: String?
+                do { verifiedScope = try await check.readAccountScope(customPath: cliPath); await check.shutdown() }
                 catch { await check.shutdown(); throw error }
-                guard let scope = snapshot.accountScope else { throw CodexFailure.authRequired }
+                guard let scope = verifiedScope else { throw CodexFailure.authRequired }
+                let apps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                let launchingWithoutClose = apps.isEmpty
                 if profiles != nil {
-                    guard detected, scope == expectedScope, scope != activeScope,
+                    guard scope == expectedScope,
                           profiles?().first(where: { $0.id == profileID })?.scope == scope else {
-                        message = "所选账号与当前登录相同，或登录已变化。请重新核验后再切换。"
+                        message = L10n.t("所选账号登录已变化，请重新核验后再切换。", en: "The selected account's login changed. Verify it before switching.")
+                        return
+                    }
+                    if !launchingWithoutClose {
+                        guard detected, scope != activeScope else {
+                            message = L10n.t("所选账号与当前登录相同，或客户端状态已变化，请重新核验后再切换。", en: "The selected account matches the active login or client state changed. Verify before switching.")
+                            return
+                        }
+                    }
+                }
+                if !apps.isEmpty {
+                    switchPhase = .closing(profileID: profileID, label: label, slow: false)
+                    for running in apps { _ = running.terminate() }
+                    for tick in 0..<150 {
+                        if apps.allSatisfy({ $0.isTerminated }) { break }
+                        if forceTerminateRequested {
+                            for running in apps where !running.isTerminated { _ = running.forceTerminate() }
+                        } else if tick == 30 {
+                            switchPhase = .closing(profileID: profileID, label: label, slow: true)
+                        }
+                        try await Task.sleep(for: .milliseconds(100))
+                    }
+                    guard apps.allSatisfy({ $0.isTerminated }) else {
+                        message = L10n.t("客户端尚未退出，请处理未保存内容后重试。", en: "The client did not quit in time. Save your work and try again.")
                         return
                     }
                 }
-                let apps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-                for running in apps { _ = running.terminate() }
-                for _ in 0..<150 {
-                    if apps.allSatisfy({ $0.isTerminated }) { break }
-                    try await Task.sleep(for: .milliseconds(100))
-                }
-                guard apps.allSatisfy({ $0.isTerminated }) else {
-                    message = "客户端尚未退出，请处理未保存内容后重试。"; return
-                }
+                switchPhase = .launching(profileID: profileID, label: label)
                 try Self.repairAccountWorkspaceState(home: Self.primaryHome)
                 let wrapper: URL
                 if useSecondary { wrapper = try Self.prepareLauncher(cliPath: cliPath, home: home, profileID: profileID) }
@@ -524,12 +599,28 @@ final class DualClientController: ObservableObject {
                     do { try process.run() } catch { continuation.resume(throwing: error) }
                 }
                 guard exit == 0 else { throw CodexFailure.processStopped }
-                restartSucceeded(secondary: useSecondary, label: snapshot.accountLabel)
+                restartSucceeded(secondary: useSecondary, label: label)
                 activeProfileID = profileID
                 defaults.set(profileID, forKey: "execution-account.profile.v1")
                 onActiveProfile?(profileID)
-                message = "已按所选账号重启，请在客户端核对 Codex 账号。"
-            } catch { message = "切换未完成，请先核验所选账号登录，并检查 Codex 路径。" }
+                switchPhase = .succeeded(profileID: profileID, label: label, launched: launchingWithoutClose)
+                message = launchingWithoutClose
+                    ? L10n.t("已按所选账号启动，请在客户端核对 Codex 账号。", en: "Launched with the selected account. Verify it in the client.")
+                    : L10n.t("已按所选账号重启，请在客户端核对 Codex 账号。", en: "Restarted with the selected account. Verify it in the client.")
+                let successPhase = switchPhase
+                scheduleSuccessDismiss(for: successPhase)
+            } catch {
+                message = L10n.t("切换未完成，请先核验所选账号登录，并检查 Codex 路径。", en: "Switch failed. Verify the selected account login and check the Codex path.")
+            }
+        }
+    }
+
+    private func scheduleSuccessDismiss(for phase: SwitchPhase) {
+        clearSuccessTask?.cancel()
+        clearSuccessTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            guard let self, self.switchPhase == phase else { return }
+            self.switchPhase = .idle
         }
     }
 }

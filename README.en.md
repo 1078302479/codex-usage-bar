@@ -8,6 +8,14 @@
 
 The [Windows edition](https://github.com/1078302479/codex-usage-bar-win) now has its own repository. View remaining quotas, reset countdowns and reset credits in the Codex sidebar. [Installation guide](https://github.com/1078302479/codex-usage-bar-win/blob/main/README.en.md) · [Windows downloads](https://github.com/1078302479/codex-usage-bar-win/releases)
 
+## v0.2.4 · Redesigned account switching and restart flow
+
+- Removed the 0.8s hold-to-switch bar. Viewing a backup account now shows a top action banner with inline two-tap confirmation to switch and restart.
+- Added quick account switching and direct launch to the menu bar right-click menu.
+- Supports direct launch when ChatGPT is closed, faster local pre-switch verification, staged progress, and "Open ChatGPT" / "Force Restart" actions if quitting stalls past 3 seconds.
+
+[Release notes](docs/releases/v0.2.4.md)
+
 ## v0.2.3 · Online update fix
 
 - Fixed online updates failing at architecture verification: the updater now reads the update package's architectures via system APIs instead of invoking the external `lipo` tool.
@@ -180,7 +188,7 @@ No Intel binary is provided and Intel hardware has not been validated. API-key-o
 
 ## Install
 
-1. Download the latest DMG (e.g. `CodexUsageBar-0.2.3-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
+1. Download the latest DMG (e.g. `CodexUsageBar-0.2.4-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
 2. Open the DMG and drag **CodexUsageBar** into **Applications**.
 3. Eject the installation disk and launch the app from Applications.
 4. Optionally enable **Settings → About → Launch at login**; switch between System / English / Simplified Chinese and System / Beijing time zone under **Settings → Appearance**.

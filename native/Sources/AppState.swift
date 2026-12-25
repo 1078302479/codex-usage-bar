@@ -13,6 +13,14 @@ final class AppState: ObservableObject {
         controller.profiles = { [weak self] in
             self?.accountEntries.map { ($0.id, $0.state.codexHome, $0.state.verified && !$0.state.isSigningIn && !$0.state.isSigningOut ? $0.state.snapshot?.accountScope : nil) } ?? []
         }
+        controller.profileLabel = { [weak self] id in
+            guard let self else { return nil }
+            let letter = self.tideAvatarLabel(id)
+            if let label = self.accountEntries.first(where: { $0.id == id })?.state.snapshot?.accountLabel, !label.isEmpty {
+                return "\(letter) · \(label)"
+            }
+            return letter
+        }
         controller.onActiveProfile = { [weak self] id in
             self?.selectedAccountID = id
             self?.syncActiveReminders(force: true)

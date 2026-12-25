@@ -38,8 +38,8 @@ struct AccountSettingsCard: View {
                         Text("重置卡 \(count)")
                     }.font(.system(size: 11)).foregroundStyle(TidePalette.secondary).lineLimit(1).minimumScaleFactor(0.7)
                     Spacer(minLength: 0)
-                    if profileID != controller.activeProfileID {
-                        OrbitSwitchButton(owner: owner, account: account, controller: controller, profileID: profileID, title: "切换")
+                    if profileID != controller.activeProfileID || controller.isDesktopClosed {
+                        OrbitSwitchButton(owner: owner, account: account, controller: controller, profileID: profileID, title: L10n.t("切换", en: "Switch"))
                     }
                 }
             }
