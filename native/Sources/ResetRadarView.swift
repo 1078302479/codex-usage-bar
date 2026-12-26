@@ -59,7 +59,7 @@ struct RadarSettings: View {
 }
 
 private struct PreviousResetCard: View {
-    let previous: (date: Date, days: Int)
+    let previous: (date: Date, elapsed: String)
     let accent: Color
 
     var body: some View {
@@ -71,7 +71,8 @@ private struct PreviousResetCard: View {
                     .font(.system(size: 16, weight: .bold, design: .rounded))
             }
             Spacer()
-            Text(L10n.t("已过去 \(previous.days) 天", en: "\(previous.days)d ago"))
+            Text(previous.elapsed)
+                .lineLimit(1).minimumScaleFactor(0.8)
                 .font(.system(size: 13, weight: .bold))
                 .padding(.horizontal, 9).padding(.vertical, 6)
                 .background(accent.opacity(0.2), in: Capsule())
@@ -234,6 +235,8 @@ struct ResetRadarView: View {
         case .history: "dot.radiowaves.left.and.right"
         }
         let headline = switch focus.kind {
+        case .preview where report.recentReset(at: now) != nil:
+            L10n.t("Codex 已重置 · 下次预告", en: "Codex reset · Next forecast")
         case .preview: ResetRadarController.Alert.preview.headline
         case .credit: ResetRadarController.Alert.credit.headline
         case .recovery: ResetRadarController.Alert.recovery.headline

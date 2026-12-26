@@ -566,11 +566,36 @@ extension ResetCreditTests {
         try creditOnly.timeline(payload([credit]), now: now)
         precondition(!creditOnly.showsCard(at: now))
         precondition(creditOnly.previousReset(at: now, excluding: nil) == nil)
-        precondition(mockReset.previousReset(at: clock, excluding: mockReset.recentReset(at: clock))?.days == 8)
-        precondition(mockPreview.previousReset(at: clock, excluding: nil)?.days == 8)
+        precondition(mockReset.previousReset(at: clock, excluding: mockReset.recentReset(at: clock))?.elapsed == L10n.t("已过去 8 天", en: "8d ago"))
+        precondition(mockPreview.previousReset(at: clock, excluding: nil)?.elapsed == L10n.t("已过去 8 天", en: "8d ago"))
+        func elapsed(_ seconds: TimeInterval) -> String? {
+            mockReset.previousReset(at: resetDate.addingTimeInterval(seconds), excluding: nil)?.elapsed
+        }
+        precondition(elapsed(59) == L10n.t("不足 1 分钟", en: "<1m ago"))
+        precondition(elapsed(60) == L10n.t("已过去 1 分钟", en: "1m ago"))
+        precondition(elapsed(3599) == L10n.t("已过去 59 分钟", en: "59m ago"))
+        precondition(elapsed(3600) == L10n.t("已过去 1 小时", en: "1h ago"))
+        precondition(elapsed(86399) == L10n.t("已过去 23 小时", en: "23h ago"))
+        precondition(elapsed(86400) == L10n.t("已过去 1 天", en: "1d ago"))
         var recent = RadarReport()
         try recent.timeline(payload([credit, reset]), now: now)
         precondition(recent.showsCard(at: now) && recent.highlight(now: now, recovered: false).kind == .reset)
+        let nextDeadline = now.addingTimeInterval(72000).ISO8601Format()
+        let posted = now.ISO8601Format()
+        let secondSignal: [String: Any] = ["at": posted,
+            "window": ["target_kind": "deadline", "target_at": nextDeadline]]
+        let secondForecast = try JSONSerialization.data(withJSONObject: [
+            "updated_at": posted, "official_signal": secondSignal])
+        try recent.forecast(secondForecast, now: now)
+        recent.completedResetID = recent.recentReset(at: now)?.id
+        precondition(recent.highlight(now: now, recovered: false).kind == .preview)
+        precondition(recent.target?.announced == RadarEvent.date(posted))
+        precondition(recent.target?.deadline == true && recent.target?.date == RadarEvent.date(nextDeadline))
+        recent.completedResetID = nil
+        var confirmed = reset
+        confirmed["announced_at"] = posted
+        try recent.timeline(payload([confirmed]), now: now)
+        precondition(recent.highlight(now: now, recovered: false).kind == .reset)
         var panelRequests = 0
         radar.onShowSimulation = { panelRequests += 1 }
         let liveCache = defaults.data(forKey: "resetRadar.cache.v1")

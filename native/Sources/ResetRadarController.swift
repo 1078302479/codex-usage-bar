@@ -66,7 +66,7 @@ final class ResetRadarController: ObservableObject {
         onMenuChange?()
     }
 
-    func previousReset(at now: Date, focus: RadarReport.Highlight) -> (date: Date, days: Int)? {
+    func previousReset(at now: Date, focus: RadarReport.Highlight) -> (date: Date, elapsed: String)? {
         report.previousReset(at: now, excluding: simulation == nil ? focus.event : nil)
     }
 

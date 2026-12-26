@@ -8,6 +8,13 @@
 
 The [Windows edition](https://github.com/1078302479/codex-usage-bar-win) now has its own repository. View remaining quotas, reset countdowns and reset credits in the Codex sidebar. [Installation guide](https://github.com/1078302479/codex-usage-bar-win/blob/main/README.en.md) · [Windows downloads](https://github.com/1078302479/codex-usage-bar-win/releases)
 
+## v0.2.5 · Reset Radar
+
+- When a new forecast follows a platform reset, the panel shows both the completed reset and the next forecast. Fixed a missing countdown when the feed supplied a deadline.
+- The panel and Settings show elapsed time since the previous reset in minutes, hours or days. The first minute reads “<1m ago”. A full 24 hours counts as one day, even across midnight.
+
+[Release notes](docs/releases/v0.2.5.md)
+
 ## v0.2.4 · Redesigned account switching and restart flow
 
 - Removed the 0.8s hold-to-switch bar. Viewing a backup account now shows a top action banner with inline two-tap confirmation to switch and restart.
@@ -25,7 +32,7 @@ The [Windows edition](https://github.com/1078302479/codex-usage-bar-win) now has
 
 ## v0.2.2 · Codex Reset Radar
 
-- The menu bar shows a radar for previews and a lightning bolt for platform resets. The panel shows the previous reset time and elapsed calendar days.
+- The menu bar shows a radar for previews and a lightning bolt for platform resets. The panel shows the previous reset time and elapsed time.
 - View 30 days of resets and credit announcements in Settings → Notifications. Hover over a day for counts. Simulations keep your real history visible.
 - Radar and all four alerts default to on. Existing opt-outs are preserved. Banners require macOS notification permission. Radar checks public data from codex-reset.com every five minutes without sending account or quota data. A platform reset does not guarantee individual recovery.
 - The forecast shows “Tight margin” when projected quota at reset is below 10% without running out early.
@@ -188,7 +195,7 @@ No Intel binary is provided and Intel hardware has not been validated. API-key-o
 
 ## Install
 
-1. Download the latest DMG (e.g. `CodexUsageBar-0.2.4-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
+1. Download the latest DMG (e.g. `CodexUsageBar-0.2.5-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
 2. Open the DMG and drag **CodexUsageBar** into **Applications**.
 3. Eject the installation disk and launch the app from Applications.
 4. Optionally enable **Settings → About → Launch at login**; switch between System / English / Simplified Chinese and System / Beijing time zone under **Settings → Appearance**.
