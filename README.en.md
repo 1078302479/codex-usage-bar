@@ -8,6 +8,13 @@
 
 The [Windows edition](https://github.com/1078302479/codex-usage-bar-win) now has its own repository. View remaining quotas, reset countdowns and reset credits in the Codex sidebar. [Installation guide](https://github.com/1078302479/codex-usage-bar-win/blob/main/README.en.md) · [Windows downloads](https://github.com/1078302479/codex-usage-bar-win/releases)
 
+## v0.2.6 · Menu bar icons and Reset Radar retries
+
+- The forecast radar and reset lightning bolt now match the menu bar text color for better visibility across displays and wallpapers. Quota colors and layout stay the same.
+- If your Mac wakes before the network is ready, Reset Radar checks again when connectivity returns. Failed checks retry after 5, 15 and 30 seconds, then return to the five-minute interval. Server rate limits and the 60-second cooldown after a successful check still apply.
+
+[Release notes](docs/releases/v0.2.6.md)
+
 ## v0.2.5 · Reset Radar
 
 - When a new forecast follows a platform reset, the panel shows both the completed reset and the next forecast. Fixed a missing countdown when the feed supplied a deadline.
@@ -195,7 +202,7 @@ No Intel binary is provided and Intel hardware has not been validated. API-key-o
 
 ## Install
 
-1. Download the latest DMG (e.g. `CodexUsageBar-0.2.5-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
+1. Download the latest DMG (e.g. `CodexUsageBar-0.2.6-mac-arm64.dmg`) from [Releases](https://github.com/1078302479/codex-usage-bar/releases/latest).
 2. Open the DMG and drag **CodexUsageBar** into **Applications**.
 3. Eject the installation disk and launch the app from Applications.
 4. Optionally enable **Settings → About → Launch at login**; switch between System / English / Simplified Chinese and System / Beijing time zone under **Settings → Appearance**.
@@ -300,7 +307,7 @@ docs/              Architecture, release notes and maintenance documentation
 
 ## Limits and feedback
 
-**Codex Reset Radar** is enabled by default. An active preview shows a radar icon and card for up to 24 hours. A confirmed reset switches the icon to a lightning bolt. A confirmed reset starts its own 24-hour window from the recorded time, even without a preview. A countdown appears only for explicit targets or deadlines. Refreshing and restarting do not extend the window. History remains available under Settings → Notifications → Last 30 days. Times follow the app time zone. Settings → Notifications → Tests and diagnostics lets you simulate signals and resets without changing history, or send a test alert. Simulations open the menu bar panel and expire after two minutes. Preview times are examples set two hours ahead. Expand the radar to see a 30-day timeline and the four most recent events. While running, the app checks [codex-reset.com](https://codex-reset.com/) every five minutes and caches public records. No account or quota data is sent. Signals, resets, credit announcements and monitored-account recovery alerts are on by default. Allow notifications in macOS to receive them. Each alert can be disabled separately. Failed submissions are retried up to three times while running, after 5, 30 and 120 seconds. Historical events are silent on first sync. The radar highlights early increases of at least five percentage points to 95% or higher within 30 minutes of a reported reset. This does not establish the cause or guarantee eligibility.
+**Codex Reset Radar** is enabled by default. An active preview shows a radar icon and card for up to 24 hours. A confirmed reset switches the icon to a lightning bolt. A confirmed reset starts its own 24-hour window from the recorded time, even without a preview. A countdown appears only for explicit targets or deadlines. Refreshing and restarting do not extend the window. History remains available under Settings → Notifications → Last 30 days. Times follow the app time zone. Settings → Notifications → Tests and diagnostics lets you simulate signals and resets without changing history, or send a test alert. Simulations open the menu bar panel and expire after two minutes. Preview times are examples set two hours ahead. Expand the radar to see a 30-day timeline and the four most recent events. While running, the app checks [codex-reset.com](https://codex-reset.com/) every five minutes and caches public records. Failed checks retry after 5, 15 and 30 seconds before returning to the five-minute interval. Reconnecting triggers an early check, subject to server rate limits and a 60-second cooldown after success. No account or quota data is sent. Signals, resets, credit announcements and monitored-account recovery alerts are on by default. Allow notifications in macOS to receive them. Each alert can be disabled separately. Failed submissions are retried up to three times while running, after 5, 30 and 120 seconds. Historical events are silent on first sync. The radar highlights early increases of at least five percentage points to 95% or higher within 30 minutes of a reported reset. This does not establish the cause or guarantee eligibility.
 
 Expiry reminders are off by default. Opted-in users gain 15-minute card checks and a check before known reminder times. Card usage on another device is detected at the next validation. Normal quit preserves scheduled local notifications; shutdown, sleep, or Focus may delay delivery. Real system-banner delivery and reboot behavior still need validation after notification consent.
 

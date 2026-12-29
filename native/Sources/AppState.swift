@@ -863,7 +863,9 @@ final class AppState: ObservableObject {
     func networkChanged(available: Bool) {
         let previous = networkAvailable
         networkAvailable = available
-        guard previous == false, available, !paused, lastFailure?.canRetry == true, !isRefreshing else { return }
+        guard previous == false, available, !paused else { return }
+        if codexHome == nil { radar.networkRestored() }
+        guard lastFailure?.canRetry == true, !isRefreshing else { return }
         cancelRetry()
         scheduleRefresh(reason: "网络恢复核验", delay: recovery.mergeDelay)
     }

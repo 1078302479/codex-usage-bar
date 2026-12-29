@@ -32,6 +32,10 @@ final class ResetRadarController: ObservableObject {
     private let cacheKey = "resetRadar.cache.v1"
     private let enabledKey = "resetRadar.enabled"
     private var task: Task<Void, Never>?
+    private var fetching = false
+    private var retryOnFailure = false
+    private var lastSuccess = Date.distantPast
+    private var pollFailures = 0
     private var previous: [String: RadarSample] = [:]
     private var recoveries: [String: (time: Date, text: String)] = [:]
     private var accounts: [(scope: String, label: String)] = []
@@ -136,15 +140,45 @@ final class ResetRadarController: ObservableObject {
         if !alerts.isEmpty {
             Task { await checkPermission() }
         }
-        task = Task { [weak self, client] in
-            while !Task.isCancelled {
-                if let (timeline, forecast) = await client.fetch(), !Task.isCancelled {
-                    await self?.apply(timeline, forecast, now: Date())
-                }
-                try? await Task.sleep(for: .seconds(300))
-            }
-        }
+        schedulePoll(after: 0)
         #endif
+    }
+
+    func networkRestored() {
+        guard enabled, task != nil else { return }
+        if fetching {
+            retryOnFailure = true
+            return
+        }
+        task?.cancel()
+        schedulePoll(after: 0)
+    }
+
+    func nextPollDelay() -> TimeInterval {
+        let delays: [TimeInterval] = [5, 15, 30]
+        guard failed, pollFailures < delays.count else {
+            pollFailures = 0
+            return 300
+        }
+        defer { pollFailures += 1 }
+        return delays[pollFailures]
+    }
+
+    private func schedulePoll(after delay: TimeInterval) {
+        let wait = max(delay, lastSuccess.addingTimeInterval(60).timeIntervalSinceNow)
+        task = Task { [weak self, client] in
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard !Task.isCancelled, self != nil else { return }
+            self?.retryOnFailure = false
+            self?.fetching = true
+            if let (timeline, forecast) = await client.fetch(), !Task.isCancelled {
+                await self?.apply(timeline, forecast, now: Date())
+            }
+            guard !Task.isCancelled, let self else { return }
+            fetching = false
+            if !failed { lastSuccess = Date() }
+            schedulePoll(after: failed && retryOnFailure ? 0 : nextPollDelay())
+        }
     }
 
     @Published private(set) var testStatus: String?
@@ -170,6 +204,8 @@ final class ResetRadarController: ObservableObject {
         endSimulation()
         task?.cancel()
         task = nil
+        fetching = false
+        pollFailures = 0
         retries.values.forEach { $0.cancel() }
         retries.removeAll()
         previous.removeAll()

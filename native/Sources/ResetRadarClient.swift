@@ -3,13 +3,15 @@ import Foundation
 actor ResetRadarClient {
     static let source = URL(string: "https://codex-reset.com/")!
     private let session = URLSession(configuration: .ephemeral)
-    private var next = Date.distantPast
+    private var limitedUntil = Date.distantPast
 
     func fetch() async -> (Data?, Data?)? {
-        guard Date() >= next else { return nil }
-        next = Date().addingTimeInterval(60)
+        while !Task.isCancelled, limitedUntil > Date() {
+            try? await Task.sleep(for: .seconds(min(300, max(0, limitedUntil.timeIntervalSinceNow))))
+        }
+        guard !Task.isCancelled else { return nil }
         let timeline = await read("timeline")
-        guard !Task.isCancelled, next.timeIntervalSinceNow <= 60 else { return (timeline, nil) }
+        guard !Task.isCancelled, Date() >= limitedUntil else { return (timeline, nil) }
         return (timeline, await read("forecast"))
     }
 
@@ -23,7 +25,9 @@ actor ResetRadarClient {
             let format = DateFormatter()
             format.locale = Locale(identifier: "en_US_POSIX")
             format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss z"
-            next = max(next, format.date(from: retry) ?? Date().addingTimeInterval(Double(retry) ?? 300))
+            let seconds = Int(retry).flatMap { $0 >= 0 ? Double($0) : nil }
+            let deadline = format.date(from: retry) ?? Date().addingTimeInterval(seconds ?? 300)
+            limitedUntil = max(Date().addingTimeInterval(60), deadline)
         }
         return http.statusCode == 200 ? data : nil
     }

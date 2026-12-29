@@ -5,14 +5,15 @@ enum RadarBadge: String {
     case reset = "bolt.fill"
 
     @MainActor var glyph: NSImage {
-        NSImage(size: TideAppIcon.menuGlyph.size, flipped: false) { rect in
-            draw(in: rect)
+        let image = NSImage(size: TideAppIcon.menuGlyph.size, flipped: false) { rect in
+            draw(in: rect, color: .black)
             return true
         }
+        image.isTemplate = true
+        return image
     }
 
-    func draw(in rect: NSRect) {
-        let color = self == .preview ? NSColor.systemIndigo : NSColor.systemOrange
+    func draw(in rect: NSRect, color: NSColor) {
         guard let symbol = NSImage(systemSymbolName: rawValue, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(paletteColors: [color])) else { return }
         let scale = min(rect.width / symbol.size.width, rect.height / symbol.size.height)

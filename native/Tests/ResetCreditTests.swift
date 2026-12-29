@@ -654,6 +654,11 @@ extension ResetCreditTests {
         await restored.apply(update, base, now: now)
         await restored.apply(nil, nil, now: now)
         precondition(restored.failed && restored.report.events.count == 3)
+        precondition((0..<5).map { _ in restored.nextPollDelay() } == [5, 15, 30, 300, 5])
+        await restored.apply(update, base, now: now)
+        precondition(restored.nextPollDelay() == 300)
+        await restored.apply(nil, base, now: now)
+        precondition(restored.nextPollDelay() == 5)
         let delivered = await center.lowQuotaAdded
         precondition(delivered.count == 4 && Set(delivered.map(\.identifier)).count == 4)
         precondition(restored.report.days(ending: now).count == 30)

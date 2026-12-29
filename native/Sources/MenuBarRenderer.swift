@@ -66,10 +66,8 @@ enum MenuBarRenderer {
             if let glyph {
                 let rect = NSRect(x: 0, y: 2.5, width: 17, height: 17)
                 glyph.draw(in: rect)
-                if radarBadge == nil {
-                    foreground.setFill()
-                    rect.fill(using: .sourceAtop)
-                }
+                foreground.setFill()
+                rect.fill(using: .sourceAtop)
             }
             for (index, row) in rows.enumerated() {
                 let y: CGFloat = rows.count == 1 ? 5 : (index == 0 ? 10.5 : -0.5)

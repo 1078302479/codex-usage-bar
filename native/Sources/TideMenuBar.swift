@@ -113,7 +113,7 @@ struct TideMenuPicture: Equatable {
             if showIcon {
                 let x = beforeWidth + 1 + (trailingIcon ? amountWidth + 3 : 0)
                 if let radarBadge {
-                    radarBadge.draw(in: NSRect(x: x, y: 2, width: symbolWidth - 3, height: 18))
+                    radarBadge.draw(in: NSRect(x: x, y: 2, width: symbolWidth - 3, height: 18), color: labelColor)
                 } else {
                     drawSymbol(at: x, ink: labelColor, colors: colors, dimmedSignal: dimmedSignal)
                 }
@@ -386,7 +386,7 @@ struct DualTideMenuPicture: Equatable {
 
                 let image = NSImage(size: NSSize(width: width, height: 22), flipped: false) { _ in
                     if showIcon, let radarBadge, seg.kind == .codex {
-                        radarBadge.draw(in: NSRect(x: 2, y: 2, width: badgeW, height: 18))
+                        radarBadge.draw(in: NSRect(x: 2, y: 2, width: badgeW, height: 18), color: ink)
                     } else if showIcon {
                         let pillColor = seg.kind == .alert
                             ? TidePalette.rgb(0xFF4D5E).withAlphaComponent(0.20)
@@ -447,7 +447,7 @@ struct DualTideMenuPicture: Equatable {
                     // Right-align percentages so reset times align cleanly across both rows.
                     let valOffset = valColW - ceil(row.value.size().width)
                     if let radarBadge, segments[index].kind == .codex {
-                        radarBadge.draw(in: NSRect(x: xBadge, y: y + 1, width: badgeColW, height: 10))
+                        radarBadge.draw(in: NSRect(x: xBadge, y: y + 1, width: badgeColW, height: 10), color: ink)
                     } else {
                         row.badge.draw(at: NSPoint(x: xBadge, y: y))
                     }
@@ -504,7 +504,7 @@ struct DualTideMenuPicture: Equatable {
                     cursor += dividerGap
                 }
                 if item.badgeWidth > 0, let radarBadge, item.segment.kind == .codex {
-                    radarBadge.draw(in: NSRect(x: cursor, y: 2, width: item.badgeWidth, height: 18))
+                    radarBadge.draw(in: NSRect(x: cursor, y: 2, width: item.badgeWidth, height: 18), color: ink)
                     cursor += item.badgeWidth + 4
                 } else if item.badgeWidth > 0 {
                     let pillColor = item.segment.kind == .alert

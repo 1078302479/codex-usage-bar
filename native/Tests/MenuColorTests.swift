@@ -105,6 +105,11 @@ import AppKit
             precondition(normal.size == preview.size)
             precondition((normal.tiffRepresentation != preview.tiffRepresentation) == changed)
         }
+        for badge in [RadarBadge.preview, .reset] {
+            precondition(badge.glyph.isTemplate)
+            compare(MenuBarRenderer.stackedImage(lines: [], showIcon: true, foreground: .white, radarBadge: badge),
+                    MenuBarRenderer.stackedImage(lines: [], showIcon: true, foreground: .black, radarBadge: badge))
+        }
         compare(TideAppIcon.menuGlyph, RadarBadge.reset.glyph)
         let lines = ["7d 64%", "5h 78%"]
         compare(MenuBarRenderer.stackedImage(lines: lines, showIcon: true),
